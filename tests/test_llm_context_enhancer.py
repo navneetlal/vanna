@@ -7,19 +7,19 @@ to enhance system prompts and user messages.
 
 import pytest
 from typing import List
-from vanna.core.enhancer.base import LlmContextEnhancer
-from vanna.core.enhancer.default import DefaultLlmContextEnhancer
-from vanna.core.user import User
-from vanna.core.user.resolver import UserResolver
-from vanna.core.user.request_context import RequestContext
-from vanna.core.llm.models import LlmMessage
-from vanna.core.llm.base import LlmService
-from vanna.capabilities.agent_memory import (
+from starquery.core.enhancer.base import LlmContextEnhancer
+from starquery.core.enhancer.default import DefaultLlmContextEnhancer
+from starquery.core.user import User
+from starquery.core.user.resolver import UserResolver
+from starquery.core.user.request_context import RequestContext
+from starquery.core.llm.models import LlmMessage
+from starquery.core.llm.base import LlmService
+from starquery.capabilities.agent_memory import (
     AgentMemory,
     TextMemory,
     TextMemorySearchResult,
 )
-from vanna.core.tool import ToolContext
+from starquery.core.tool import ToolContext
 
 
 class MockAgentMemory(AgentMemory):
@@ -89,7 +89,7 @@ class MockLlmService(LlmService):
 
     async def send_request(self, request):
         """Record the call and return a mock response."""
-        from vanna.core.llm.models import LlmResponse, LlmResponseMessage
+        from starquery.core.llm.models import LlmResponse, LlmResponseMessage
 
         # Store the full request object
         self.requests.append(request)
@@ -102,7 +102,7 @@ class MockLlmService(LlmService):
 
     async def stream_request(self, request):
         """Mock streaming - just yield a single chunk."""
-        from vanna.core.llm.models import LlmStreamChunk
+        from starquery.core.llm.models import LlmStreamChunk
 
         # Store the full request object
         self.requests.append(request)
@@ -165,8 +165,8 @@ class TrackingEnhancer(LlmContextEnhancer):
 @pytest.mark.asyncio
 async def test_custom_enhancer_system_prompt_is_called():
     """Test that a custom LlmContextEnhancer.enhance_system_prompt is called by the Agent."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
 
     # Create mock components
     llm = MockLlmService()
@@ -213,8 +213,8 @@ async def test_custom_enhancer_system_prompt_is_called():
 @pytest.mark.asyncio
 async def test_custom_enhancer_user_messages_is_called():
     """Test that a custom LlmContextEnhancer.enhance_user_messages is called by the Agent."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
 
     # Create mock components
     llm = MockLlmService()
@@ -257,8 +257,8 @@ async def test_custom_enhancer_user_messages_is_called():
 @pytest.mark.asyncio
 async def test_default_enhancer_with_agent_memory():
     """Test that DefaultLlmContextEnhancer properly enhances system prompt with memories."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
 
     # Create mock components
     llm = MockLlmService()
@@ -321,8 +321,8 @@ async def test_default_enhancer_with_agent_memory():
 @pytest.mark.asyncio
 async def test_default_enhancer_without_agent_memory():
     """Test that DefaultLlmContextEnhancer works without agent memory (no enhancement)."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
 
     # Create mock components
     llm = MockLlmService()
@@ -362,8 +362,8 @@ async def test_default_enhancer_without_agent_memory():
 @pytest.mark.asyncio
 async def test_no_enhancer_means_no_enhancement():
     """Test that when no enhancer is provided, no enhancement occurs."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
 
     # Create mock components
     llm = MockLlmService()

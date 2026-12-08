@@ -1,33 +1,28 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Something in the agent, the SQL path or the server does not work as described
 title: ''
 labels: ["bug"]
 assignees: ''
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What happened**
+What you did, what you expected, and what happened instead.
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+**Question and SQL**
+For wrong or failed answers: the question asked, the SQL the model ran, and the
+`run_sql` error or result (redact data you can't share).
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**Logs**
+Relevant log lines or the error and stack trace.
 
-**Error logs/Screenshots**
-If applicable, add logs/screenshots to give more information about the issue.
-
-**Desktop (please complete the following information where):**
- - OS: [e.g. Ubuntu]
- - Version: [e.g. 20.04]
- - Python: [3.9]
- - Vanna: [2.8.0]
+**Environment**
+ - Commit or version of this fork:
+ - Python:
+ - StarRocks version (and catalog, if external):
+ - LLM and model (e.g. `claude-opus-5-5`):
+ - Agent memory backend (StarRocks, in-process, ChromaDB):
 
 **Additional context**
-Add any other context about the problem here.
+Anything else that helps reproduce it.

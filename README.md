@@ -1,311 +1,420 @@
-# Vanna 2.0: Turn Questions into Data Insights
+# StarQuery
 
-**Natural language → SQL → Answers.** Now with enterprise security and user-aware permissions.
+Ask analytics questions in plain English; get SQL run against StarRocks and an
+answer back.
 
-[![Python](https://img.shields.io/badge/python-3.8+-blue.svg)](https://python.org)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+StarQuery started as a fork of [vanna-ai/vanna](https://github.com/vanna-ai/vanna)
+2.0.2, which upstream has archived. It keeps only what answering questions over
+StarRocks needs:
 
-https://github.com/user-attachments/assets/476cd421-d0b0-46af-8b29-0f40c73d6d83
+| Area | Included |
+|---|---|
+| Databases | StarRocks (MySQL protocol), MySQL, SQLite (tests and local work) |
+| LLMs | Anthropic Claude (default), OpenAI |
+| Agent memory | StarRocks table (embeddings from any OpenAI-compatible API, such as the Bifrost gateway), in-process `DemoAgentMemory`, ChromaDB |
+| Serving | FastAPI with SSE, WebSocket and polling chat endpoints. No bundled UI. |
 
+What changed from upstream is listed under
+[Differences from upstream](#differences-from-upstream-202).
 
-![Vanna2 Demo](img/architecture.png)
+## How it answers a question
 
----
+1. The system prompt carries StarRocks SQL rules plus the schema of the
+   databases you list (tables, views, columns, types, keys, comments), read from
+   `information_schema`. Columns are annotated with
+   [value statistics](#column-value-statistics): the values a short text column
+   holds and the date range a date column covers. The schema is reloaded in the
+   background every hour.
+2. The [business glossary](#business-glossary), if you have one, maps the words
+   people use ("revenue", "active customer") to SQL. A small glossary sits in
+   the system prompt; a large one adds the entries matching each question.
+   Notes saved in agent memory that match the question are added too.
+3. Claude writes a query and calls the `run_sql` tool.
+4. `run_sql` rejects anything that is not one read-only statement (`SELECT`,
+   `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` without `ANALYZE`; no `INTO OUTFILE`).
+   It then runs the query with a per-query timeout and a row cap.
+5. The model gets the first 1,000 characters of the result as CSV, plus a note
+   when the row cap cut the result off. The full result is written to a CSV
+   file (see [Files on disk](#files-on-disk)), and API clients receive every
+   row as a table component.
+6. Claude reads the result, fixes its query if it errored, and answers.
 
-## What's New in 2.0
+The read-only check is defence in depth. Connect `run_sql` as a StarRocks user
+that only has `SELECT` on the databases you expose.
 
-🔐 **User-Aware at Every Layer** — Queries automatically filtered per user permissions
+## Install
 
-🎨 **Modern Web Interface** — Beautiful pre-built `<vanna-chat>` component
+Python 3.10–3.13. Not published to a package index; install from a checkout:
 
-⚡ **Streaming Responses** — Real-time tables, charts, and progress updates
-
-🔒 **Enterprise Security** — Row-level security, audit logs, rate limiting
-
-🔄 **Production-Ready** — FastAPI integration, observability, lifecycle hooks
-
-> **Upgrading from 0.x?** See the [Migration Guide](MIGRATION_GUIDE.md) | [What changed?](#migration-notes)
-
----
-
-## Get Started
-
-### Try it with Sample Data
-
-[Quickstart](https://vanna.ai/docs/quick-start)
-
-### Configure
-
-[Configure](https://vanna.ai/docs/configure)
-
-### Web Component
-
-```html
-<!-- Drop into any existing webpage -->
-<script src="https://img.vanna.ai/vanna-components.js"></script>
-<vanna-chat
-  sse-endpoint="https://your-api.com/chat"
-  theme="dark">
-</vanna-chat>
+```bash
+pip install -e ".[starrocks,anthropic,fastapi]"
 ```
 
-Uses your existing cookies/JWTs. Works with React, Vue, or plain HTML.
+| Extra | Adds |
+|---|---|
+| `starrocks`, `mysql` | PyMySQL |
+| `anthropic` | Claude |
+| `openai` | OpenAI LLM, and the embeddings used by StarRocks memory |
+| `chromadb` | ChromaDB memory |
+| `fastapi` | HTTP server |
+| `all` | All of the above |
+| `test`, `dev` | Test and lint tooling |
 
----
+## Quick start
 
-## What You Get
-
-Ask a question in natural language and get back:
-
-**1. Streaming Progress Updates**
-
-**2. SQL Code Block (By default only shown to "admin" users)**
-
-**3. Interactive Data Table**
-
-**4. Charts** (Plotly visualizations)
-
-**5. Natural Language Summary**
-
-All streamed in real-time to your web component.
-
----
-
-## Why Vanna 2.0?
-
-### ✅ Get Started Instantly
-* Production chat interface
-* Custom agent with your database
-* Embed in any webpage
-
-### ✅ Enterprise-Ready Security
-**User-aware at every layer** — Identity flows through system prompts, tool execution, and SQL filtering
-**Row-level security** — Queries automatically filtered per user permissions
-**Audit logs** — Every query tracked per user for compliance
-**Rate limiting** — Per-user quotas via lifecycle hooks
-
-### ✅ Beautiful Web UI Included
-**Pre-built `<vanna-chat>` component** — No need to build your own chat interface
-**Streaming tables & charts** — Rich components, not just text
-**Responsive & customizable** — Works on mobile, desktop, light/dark themes
-**Framework-agnostic** — React, Vue, plain HTML
-
-### ✅ Works With Your Stack
-**Any LLM:** OpenAI, Anthropic, Ollama, Azure, Google Gemini, AWS Bedrock, Mistral, Others
-**Any Database:** PostgreSQL, MySQL, Snowflake, BigQuery, Redshift, SQLite, Oracle, SQL Server, DuckDB, ClickHouse, Others
-**Your Auth System:** Bring your own — cookies, JWTs, OAuth tokens
-**Your Framework:** FastAPI, Flask
-
-### ✅ Extensible But Opinionated
-**Custom tools** — Extend the `Tool` base class
-**Lifecycle hooks** — Quota checking, logging, content filtering
-**LLM middlewares** — Caching, prompt engineering
-**Observability** — Built-in tracing and metrics
-
----
-
-## Architecture
-
-![Vanna2 Diagram](img/vanna2.svg)
-
----
-
-## How It Works
-
-```mermaid
-sequenceDiagram
-    participant U as 👤 User
-    participant W as 🌐 <vanna-chat>
-    participant S as 🐍 Your Server
-    participant A as 🤖 Agent
-    participant T as 🧰 Tools
-
-    U->>W: "Show Q4 sales"
-    W->>S: POST /api/vanna/v2/chat_sse (with auth)
-    S->>A: User(id=alice, groups=[read_sales])
-    A->>T: Execute SQL tool (user-aware)
-    T->>T: Apply row-level security
-    T->>A: Filtered results
-    A->>W: Stream: Table → Chart → Summary
-    W->>U: Display beautiful UI
+```bash
+export ANTHROPIC_API_KEY=...
+export STARROCKS_HOST=starrocks-fe.example.internal
+export STARROCKS_USER=nl2sql_reader
+export STARROCKS_PASSWORD=...
+export STARROCKS_DATABASES=analytics,marts
 ```
 
-**Key Concepts:**
+Ask one question from the terminal:
 
-1. **User Resolver** — You define how to extract user identity from requests (cookies, JWTs, etc.)
-2. **User-Aware Tools** — Tools automatically check permissions based on user's group memberships
-3. **Streaming Components** — Backend streams structured UI components (tables, charts) to frontend
-4. **Built-in Web UI** — Pre-built `<vanna-chat>` component renders everything beautifully
+```bash
+python -m starquery.examples.starrocks_agent "Top 10 customers by revenue last month"
+```
 
----
+Or serve it on `127.0.0.1:8000`:
 
-## Production Setup with Your Auth
+```bash
+starquery --example starrocks_agent
+```
 
-Here's a complete example integrating Vanna with your existing FastAPI app and authentication:
+`starquery --example mock_quickstart` starts an offline agent that needs no keys or
+database. `starquery --list-examples` lists both. Other options are `--host`,
+`--port` and `--config` (a JSON file passed to the server as its config).
+
+### Example agent settings
+
+`starrocks_agent` reads its settings from the environment:
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | required | |
+| `ANTHROPIC_MODEL` | `claude-opus-5-5` | |
+| `ANTHROPIC_EFFORT` | `medium` | |
+| `STARROCKS_HOST` | required | FE host |
+| `STARROCKS_PORT` | `9030` | |
+| `STARROCKS_USER`, `STARROCKS_PASSWORD` | user required | Give this user SELECT only |
+| `STARROCKS_DATABASES` | required | Comma-separated databases described to the model |
+| `STARROCKS_CATALOG` | internal | External catalog, set with `SET CATALOG` |
+| `STARROCKS_QUERY_TIMEOUT` | `60` | Seconds |
+| `STARROCKS_MAX_ROWS` | `10000` | Rows returned per query |
+| `STARROCKS_VALUE_STATS` | on | `0` turns off [column value statistics](#column-value-statistics) |
+| `STARQUERY_GLOSSARY` | unset | Comma-separated YAML files or directories for the [business glossary](#business-glossary) |
+| `STARROCKS_MEMORY_DATABASE` | unset | Turns on [StarRocks memory](#agent-memory-in-starrocks); unset keeps memory in process |
+| `STARROCKS_MEMORY_TABLE` | `starquery_agent_memory` | |
+| `STARROCKS_MEMORY_USER`, `STARROCKS_MEMORY_PASSWORD` | the `STARROCKS_USER` values | User that may write the memory table |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | Embeddings for memory; for Bifrost use `http://bifrost.internal.ushur.dev/openai` |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | |
+
+The example treats every caller as one user. Replace its `SingleUserResolver`
+before exposing the server beyond localhost; see
+[Users and access](#users-and-access).
+
+## Building your own agent
 
 ```python
-from fastapi import FastAPI
-from vanna import Agent
-from vanna.servers.fastapi.routes import register_chat_routes
-from vanna.servers.base import ChatHandler
-from vanna.core.user import UserResolver, User, RequestContext
-from vanna.integrations.anthropic import AnthropicLlmService
-from vanna.tools import RunSqlTool
-from vanna.integrations.sqlite import SqliteRunner
-from vanna.core.registry import ToolRegistry
-
-# Your existing FastAPI app
-app = FastAPI()
-
-# 1. Define your user resolver (using YOUR auth system)
-class MyUserResolver(UserResolver):
-    async def resolve_user(self, request_context: RequestContext) -> User:
-        # Extract from cookies, JWTs, or session
-        token = request_context.get_header('Authorization')
-        user_data = self.decode_jwt(token)  # Your existing logic
-
-        return User(
-            id=user_data['id'],
-            email=user_data['email'],
-            group_memberships=user_data['groups']  # Used for permissions
-        )
-
-# 2. Set up agent with tools
-llm = AnthropicLlmService(model="claude-sonnet-4-5")
-tools = ToolRegistry()
-tools.register(RunSqlTool(sql_runner=SqliteRunner("./data.db")))
-
-agent = Agent(
-    llm_service=llm,
-    tool_registry=tools,
-    user_resolver=MyUserResolver()
+from starquery import Agent, AgentConfig
+from starquery.core.registry import ToolRegistry
+from starquery.integrations.anthropic import AnthropicLlmService
+from starquery.integrations.local import LocalFileSystem
+from starquery.integrations.local.agent_memory import DemoAgentMemory
+from starquery.integrations.starrocks import (
+    StarRocksRunner,
+    StarRocksSchemaLoader,
+    StarRocksSystemPromptBuilder,
+)
+from starquery.servers.fastapi import StarQueryFastAPIServer
+from starquery.tools import RunSqlTool
+from starquery.tools.agent_memory import (
+    SaveQuestionToolArgsTool,
+    SearchSavedCorrectToolUsesTool,
 )
 
-# 3. Add Vanna routes to your app
-chat_handler = ChatHandler(agent)
-register_chat_routes(app, chat_handler)
+runner = StarRocksRunner(
+    host="starrocks-fe.example.internal",
+    user="nl2sql_reader",
+    password="...",
+    catalog=None,          # or an external catalog name
+    query_timeout=60,      # seconds, enforced by StarRocks
+    max_rows=10_000,       # rows returned to the agent per query
+)
 
-# Now you have:
-# - POST /api/vanna/v2/chat_sse (streaming endpoint)
-# - GET / (optional web UI)
+tools = ToolRegistry()
+tools.register_local_tool(
+    RunSqlTool(sql_runner=runner, file_system=LocalFileSystem("/tmp/starquery")),
+    access_groups=["analyst"],
+)
+# Let the model reuse and save question -> SQL pairs that worked.
+tools.register_local_tool(SearchSavedCorrectToolUsesTool(), access_groups=["analyst"])
+tools.register_local_tool(SaveQuestionToolArgsTool(), access_groups=["analyst"])
+
+agent = Agent(
+    llm_service=AnthropicLlmService(),            # claude-opus-5-5 by default
+    tool_registry=tools,
+    user_resolver=MyJwtUserResolver(),            # your auth; see "Users and access"
+    agent_memory=DemoAgentMemory(),               # or StarRocksAgentMemory, below
+    system_prompt_builder=StarRocksSystemPromptBuilder(
+        schema_loader=StarRocksSchemaLoader(runner, databases=["analytics"]),
+        extra_instructions="Revenue means SUM(net_amount) in analytics.orders.",
+    ),
+    config=AgentConfig(),
+)
+
+StarQueryFastAPIServer(agent).run(host="127.0.0.1", port=8000)
 ```
 
-**Then in your frontend:**
-```html
-<vanna-chat sse-endpoint="/api/vanna/v2/chat_sse"></vanna-chat>
+`StarRocksSchemaLoader` also takes `catalog=`, `tables=` (an allow-list of
+`table` or `database.table` names) and `max_columns=` (default 3000, to bound
+the prompt size), and `StarRocksRunner` takes `session_variables=` for extra
+StarRocks session settings.
+
+### Column value statistics
+
+Models get `WHERE` clauses wrong most often on values: `'active'` instead of
+`'ACTIVE'`, or a date filter outside the period the table covers. So the schema
+prompt annotates columns with what they actually hold:
+
+```
+shop.orders
+  id bigint(20) [PRI]
+  status varchar(32)  (values: 'PAID', 'SHIPPED', 'REFUNDED')
+  created_at datetime  (range: 2024-01-02 03:04:05 .. 2026-12-07 23:00:00)
 ```
 
-See [Full Documentation](https://vanna.ai/docs) for custom tools, lifecycle hooks, and advanced configuration
+- **Text columns** (`CHAR`, `VARCHAR`, `STRING`): the distinct values found in
+  the first 10,000 rows, listed only when there are at most 12 short ones.
+  Values outside the sample may exist, and the prompt says so.
+- **`DATE` and `DATETIME` columns:** `MIN .. MAX` over the whole table.
+- **Cost is bounded:** at most two queries per table, each limited to 10
+  seconds by a StarRocks `query_timeout` hint. Collection stops after 30
+  seconds in total or 100 tables. A query that fails or times out only loses
+  that table's notes. Views are never queried.
+- **Privacy:** sampled values are sent to the LLM in every prompt. Columns whose
+  names look personal (`*name*`, `*email*`, `*phone*`, `*address*`, `*birth*`,
+  `*ssn*` and similar; see `DEFAULT_STATS_EXCLUDE`) are never sampled. Patterns
+  match the column name or `database.table.column`, ignoring case. Your own
+  `stats_exclude=[...]` replaces the defaults, so add to them with
+  `stats_exclude=[*DEFAULT_STATS_EXCLUDE, "crm.*"]` (both importable from
+  `starquery.integrations.starrocks`). Or turn the feature off with
+  `value_stats=False`.
 
----
+The other settings are `stats_sample_rows`, `stats_max_values`,
+`stats_query_timeout`, `stats_time_budget` and `stats_max_tables`. The `run_sql`
+runner's user needs SELECT on the described tables anyway, so no extra
+privileges are required.
 
-## Custom Tools
+### Business glossary
 
-Extend Vanna with custom tools for your specific use case:
+Column names rarely match the words people use. Someone asks for "revenue" or
+"active customers"; the table has `net_amount_cents` and no `is_active` column.
+The glossary is where your team writes down what those words mean, once, in a
+YAML file kept in git:
+
+```yaml
+instructions: |
+  Fiscal years start on April 1. Amounts are stored in USD cents.
+
+terms:
+  - term: net revenue
+    synonyms: [revenue, net sales]
+    definition: GMV minus refunds and discounts, excluding tax.
+    kind: metric            # metric (aggregate), dimension (per row) or filter (WHERE)
+    sql: SUM(shop.orders.net_amount_cents) / 100.0
+    tables: [shop.orders]   # every table the SQL reads; used to check it
+
+joins:
+  - condition: shop.orders.customer_id = crm.customers.id
+    note: many orders per customer; aggregate before joining
+
+examples:                   # trusted question -> SQL pairs
+  - question: Net revenue by month this fiscal year
+    sql: SELECT ...
+```
+
+[`docs/glossary.example.yaml`](docs/glossary.example.yaml) is a complete sample.
+A term may be a definition only, with no `sql`. Term names and synonyms must be
+unique across the whole glossary, ignoring case.
+
+How the model sees it:
+
+- **A small glossary** (up to 12,000 characters rendered) goes into the system
+  prompt whole, marked as authoritative. It is the same on every turn, so it
+  stays in Claude's prompt cache.
+- **A larger one** keeps only its house rules and join paths in the system
+  prompt. The terms and examples that match each question are appended to that
+  question: by whole word (plurals included) on the term and its synonyms, and,
+  when an embedder is given, by meaning (cosine similarity ≥ 0.35, at most 8
+  terms and 3 examples). The same question always gets the same entries, so
+  earlier turns keep their cache.
+- **Undefined terms:** the SQL rules tell the model to use glossary definitions
+  whenever a term appears, and, if a term is neither in the glossary nor obvious
+  from the schema and the readings would give materially different answers, to
+  ask one short clarifying question instead of guessing. Otherwise it states its
+  assumption.
 
 ```python
-from vanna.core.tool import Tool, ToolContext, ToolResult
-from pydantic import BaseModel, Field
-from typing import Type
+from starquery.core.enhancer import DefaultLlmContextEnhancer
+from starquery.glossary import Glossary, GlossaryContextEnhancer
 
-class EmailArgs(BaseModel):
-    recipient: str = Field(description="Email recipient")
-    subject: str = Field(description="Email subject")
+glossary = Glossary.load(["glossary/"])        # files or directories of *.yaml
 
-class EmailTool(Tool[EmailArgs]):
-    @property
-    def name(self) -> str:
-        return "send_email"
-
-    @property
-    def access_groups(self) -> list[str]:
-        return ["send_email"]  # Permission check
-
-    def get_args_schema(self) -> Type[EmailArgs]:
-        return EmailArgs
-
-    async def execute(self, context: ToolContext, args: EmailArgs) -> ToolResult:
-        user = context.user  # Automatically injected
-
-        # Your business logic
-        await self.email_service.send(
-            from_email=user.email,
-            to=args.recipient,
-            subject=args.subject
-        )
-
-        return ToolResult(success=True, result_for_llm=f"Email sent to {args.recipient}")
-
-# Register your tool
-tools.register(EmailTool())
+agent = Agent(
+    ...,
+    system_prompt_builder=StarRocksSystemPromptBuilder(
+        schema_loader=loader, glossary=glossary
+    ),
+    llm_context_enhancer=GlossaryContextEnhancer(
+        glossary,
+        inner=DefaultLlmContextEnhancer(memory),   # keeps memory notes working
+        embedder=memory.embedder,                  # optional; lexical match without it
+    ),
+)
 ```
 
----
+The example agent does this when `STARQUERY_GLOSSARY` names one or more
+comma-separated files or directories.
 
-## Advanced Features
+Check a glossary before merging it:
 
-Vanna 2.0 includes powerful enterprise features for production use:
+```bash
+python -m starquery.glossary check glossary/
+```
 
-**Lifecycle Hooks** — Add quota checking, custom logging, content filtering at key points in the request lifecycle
+Offline, this checks the YAML, that examples are single read-only statements,
+that terms with `sql` list their `tables`, and that joins name two
+`database.table.column` references. When `STARROCKS_HOST` is set (or with
+`--database`), it also confirms every referenced table and join column exists
+and runs `EXPLAIN` on every term's SQL and every example, using the
+`STARROCKS_*` settings. It exits 1 on any problem, so it can gate CI.
 
-**LLM Middlewares** — Implement caching, prompt engineering, or cost tracking around LLM calls
+The glossary is for definitions the team agrees on and reviews. Agent memory,
+below, is for what the model learns at run time.
 
-**Conversation Storage** — Persist and retrieve conversation history per user
+### Agent memory in StarRocks
 
-**Observability** — Built-in tracing and metrics integration
+Memory holds question → SQL pairs that worked, which the model searches and
+saves through the `search_saved_correct_tool_uses` and
+`save_question_tool_args` tools. It also holds free-text notes, such as metric
+definitions, which are added to the system prompt when they match the question.
+`StarRocksAgentMemory` keeps both in a Primary Key table with an `ARRAY<FLOAT>`
+embedding column and ranks rows with `cosine_similarity`. That is an exact scan,
+with no vector index or experimental FE setting needed.
 
-**Context Enrichers** — Add RAG, memory, or documentation to enhance agent responses
+```python
+from starquery.integrations.openai import OpenAIEmbedder
+from starquery.integrations.starrocks import StarRocksAgentMemory, StarRocksRunner
 
-**Agent Configuration** — Control streaming, temperature, max iterations, and more
+memory = StarRocksAgentMemory(
+    StarRocksRunner(host="starrocks-fe.example.internal",
+                    user="starquery_memory_writer", password="..."),
+    OpenAIEmbedder(base_url="http://bifrost.internal.ushur.dev/openai"),
+    database="starquery_ops",               # must exist
+    table="starquery_agent_memory",         # created on first use
+)
+```
 
----
+- Use a different StarRocks user from the `run_sql` runner. It needs SELECT,
+  INSERT and DELETE on the memory table, and CREATE TABLE on its database for
+  the first run (or pass `create_table=False` and create it yourself from
+  `memory.create_table_sql()`).
+- Leave the memory database out of the schema you describe to the model.
+- Each row records the embedding model that produced it, so changing
+  `EMBEDDING_MODEL` never compares vectors from different models. Rows from the
+  old model simply stop matching.
+- Every question costs one embedding call and one small StarRocks query, to find
+  matching notes.
+- Notes match at cosine similarity 0.35 or more, not the interface's usual 0.7:
+  OpenAI embeddings of a question and a relevant note typically score 0.3–0.6.
+  Tune it with `DefaultLlmContextEnhancer(memory, similarity_threshold=...)`.
 
-## Use Cases
+### Users and access
 
-**Vanna is ideal for:**
-- 📊 Data analytics applications with natural language interfaces
-- 🔐 Multi-tenant SaaS needing user-aware permissions
-- 🎨 Teams wanting a pre-built web component + backend
-- 🏢 Enterprise environments with security/audit requirements
-- 📈 Applications needing rich streaming responses (tables, charts, SQL)
-- 🔄 Integrating with existing authentication systems
+`user_resolver` turns each HTTP request into a `User`. Subclass
+`starquery.core.user.UserResolver` and validate your own token or session in
+`resolve_user`; the request's headers, cookies and query parameters are on its
+`RequestContext`. A tool registered with `access_groups` is only offered to
+users whose `group_memberships` include one of those groups; a tool registered
+with an empty list is offered to everyone.
 
----
+### Claude settings
 
-## Community & Support
+`AnthropicLlmService` sends adaptive thinking, an explicit `effort` (`medium`
+unless set with `effort=` or `ANTHROPIC_EFFORT`), prompt caching and, on models
+that support it, the server-side refusal fallback. Thinking blocks are replayed
+unchanged across tool calls. The model comes from `model=`, `ANTHROPIC_MODEL`,
+or the default `claude-opus-5-5`.
 
-- 📖 **[Full Documentation](https://vanna.ai/docs)** — Complete guides and API reference
-- 💡 **[GitHub Discussions](https://github.com/vanna-ai/vanna/discussions)** — Feature requests and Q&A
-- 🐛 **[GitHub Issues](https://github.com/vanna-ai/vanna/issues)** — Bug reports
-- 📧 **Enterprise Support** — support@vanna.ai
+## HTTP API
 
----
+| Method | Path | Returns |
+|---|---|---|
+| POST | `/api/starquery/v2/chat_sse` | Server-sent events: one `data: <chunk>` per UI component, then `data: [DONE]` |
+| WS | `/api/starquery/v2/chat_websocket` | The same chunks over a WebSocket |
+| POST | `/api/starquery/v2/chat_poll` | `{"chunks": [...], "conversation_id", "request_id", "total_chunks"}` |
+| GET | `/health` | Liveness |
 
-## Migration Notes
+Request body: `{"message": "...", "conversation_id": "optional", "metadata": {}}`.
+Each chunk has `rich` (full component data), `simple` (a plain-text rendering,
+when there is one), `conversation_id`, `request_id` and `timestamp`.
 
-**Upgrading from Vanna 0.x?**
+CORS is off unless you pass
+`config={"cors": {"enabled": True, "allow_origins": [...]}}` to
+`StarQueryFastAPIServer`. `StarQueryFastAPIServer.run()` binds `0.0.0.0:8000` unless
+you pass `host`/`port`; the `starquery` CLI binds `127.0.0.1`.
 
-Vanna 2.0 is a complete rewrite focused on user-aware agents and production deployments. Key changes:
+## Running it
 
-- **New API**: Agent-based instead of `VannaBase` class methods
-- **User-aware**: Every component now knows the user identity
-- **Streaming**: Rich UI components instead of text/dataframes
-- **Web-first**: Built-in `<vanna-chat>` component and server
+### Conversations
 
-**Migration path:**
+Conversation history lives in process memory by default, so it is lost on
+restart and not shared between replicas. Pass
+`conversation_store=FileSystemConversationStore("conversations")` (from
+`starquery.integrations.local`) or your own `ConversationStore` to keep it.
 
-1. **Quick wrap** — Use `LegacyVannaAdapter` to wrap your existing Vanna 0.x instance and get the new web UI immediately
-2. **Gradual migration** — Incrementally move to the new Agent API and tools
+### Files on disk
 
-See the complete [Migration Guide](MIGRATION_GUIDE.md) for step-by-step instructions.
+`run_sql` writes every successful result to `query_results_<id>.csv` under a
+per-user folder of its `file_system` (the current directory unless you pass
+`LocalFileSystem("/some/dir")`). Nothing removes these files, so point it at a
+scratch volume and clean it up.
 
----
+## Differences from upstream 2.0.2
+
+If you are porting code written against upstream:
+
+- **Renamed:** the package is `starquery` (`from vanna...` becomes
+  `from starquery...`), the CLI is `starquery`, `VannaFastAPIServer` is
+  `StarQueryFastAPIServer`, and the chat endpoints moved from `/api/vanna/v2/`
+  to `/api/starquery/v2/`.
+
+- **Removed:** the legacy 0.x API (`vanna.legacy`), the `<vanna-chat>` web
+  component and other bundled UI, the Flask server, premium integrations, and
+  every integration not in the table at the top.
+- **`RunSqlTool` is read-only by default.** Pass `read_only=False` to allow
+  writes.
+- **`run_sql` results** now include CTE (`WITH`) and `SHOW` output, keep column
+  names on empty results, report affected rows correctly, and say when the row
+  cap truncated them.
+- **`AnthropicLlmService`** defaults to `claude-opus-5-5`, no longer sends
+  `temperature`, and takes new `effort`, `max_tokens`, `refusal_fallback` and
+  `prompt_caching` arguments; see [Claude settings](#claude-settings).
+- **The FastAPI server** has no `/` page and no CORS unless configured.
+- **Added:** the [business glossary](#business-glossary)
+  (`starquery.glossary`) and [column value statistics](#column-value-statistics).
+- **`DefaultLlmContextEnhancer`** takes `limit=` and `similarity_threshold=`
+  for the memory notes it adds to the prompt.
+- **Examples:** only `mock_quickstart` and `starrocks_agent` remain.
+- **The SQLite and MySQL runners** no longer block the event loop.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the checks CI runs, and the
+live StarRocks and Claude tests.
 
 ## License
 
-MIT License — See [LICENSE](LICENSE) for details.
-
----
-
-**Built with ❤️ by the Vanna team** | [Website](https://vanna.ai) | [Docs](https://vanna.ai/docs) | [Discussions](https://github.com/vanna-ai/vanna/discussions)
+MIT. Copyright Vanna.AI for the upstream code; see [LICENSE](LICENSE).

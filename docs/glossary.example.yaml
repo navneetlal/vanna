@@ -1,0 +1,85 @@
+# Example business glossary. Copy it, replace the tables and definitions with
+# your own, keep it in git, and point STARQUERY_GLOSSARY at the file or directory.
+#
+# Check it before merging (add STARROCKS_HOST etc. to also EXPLAIN every SQL
+# snippet against the warehouse):
+#
+#   python -m starquery.glossary check docs/glossary.example.yaml
+
+# House rules that apply to every question.
+instructions: |
+  Fiscal years start on April 1; "this year" means the current fiscal year
+  unless the question says "calendar year".
+  Amounts are stored in USD cents; divide by 100 when reporting dollars.
+  shop.orders is the source of truth for revenue; ignore staging.* tables.
+
+terms:
+  # kind: metric    -> an aggregate expression, used in SELECT
+  # kind: dimension -> a per-row expression, used in SELECT / GROUP BY
+  # kind: filter    -> a condition, used in WHERE
+  # tables          -> every database.table the SQL reads (needed to check it)
+
+  - term: GMV
+    synonyms: [gross merchandise value, gross sales, gross revenue]
+    definition: Value of all paid orders before refunds, discounts and tax.
+    kind: metric
+    sql: SUM(shop.orders.gross_amount_cents) / 100.0
+    tables: [shop.orders]
+
+  - term: net revenue
+    synonyms: [revenue, net sales]
+    definition: GMV minus refunds and discounts, excluding tax.
+    kind: metric
+    sql: SUM(shop.orders.net_amount_cents) / 100.0
+    tables: [shop.orders]
+
+  - term: paid order
+    synonyms: [completed order, successful order]
+    definition: An order whose payment was captured. Refunded orders still count.
+    kind: filter
+    sql: shop.orders.status IN ('PAID', 'SHIPPED', 'REFUNDED')
+    tables: [shop.orders]
+
+  - term: active customer
+    synonyms: [live customer, active client, active account]
+    definition: A customer with at least one paid order in the last 90 days.
+    kind: filter
+    sql: >-
+      crm.customers.id IN (
+        SELECT customer_id FROM shop.orders
+        WHERE status IN ('PAID', 'SHIPPED', 'REFUNDED')
+          AND created_at >= CURDATE() - INTERVAL 90 DAY)
+    tables: [crm.customers]
+
+  - term: region
+    synonyms: [market, geo]
+    definition: Sales region of the customer's billing country (AMER, EMEA, APAC).
+    kind: dimension
+    sql: crm.customers.sales_region
+    tables: [crm.customers]
+
+  # A term can be a definition only, with no SQL.
+  - term: churned customer
+    synonyms: [lapsed customer, lost customer]
+    definition: >-
+      A customer who was active 90 days ago and is not active today. Compute it
+      by comparing the active-customer filter at both dates.
+
+joins:
+  - condition: shop.orders.customer_id = crm.customers.id
+    note: many orders per customer; aggregate orders before joining to avoid double counting
+
+# Trusted question -> SQL pairs. Matching ones are shown to the model as patterns.
+examples:
+  - question: GMV by month this fiscal year
+    sql: |
+      SELECT date_trunc('month', created_at) AS month,
+             SUM(gross_amount_cents) / 100.0 AS gmv
+      FROM shop.orders
+      WHERE status IN ('PAID', 'SHIPPED', 'REFUNDED')
+        AND created_at >= IF(MONTH(CURDATE()) >= 4,
+                             MAKEDATE(YEAR(CURDATE()), 1) + INTERVAL 3 MONTH,
+                             MAKEDATE(YEAR(CURDATE()) - 1, 1) + INTERVAL 3 MONTH)
+      GROUP BY 1
+      ORDER BY 1
+    notes: Fiscal year starts April 1.
