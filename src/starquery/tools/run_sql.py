@@ -1,7 +1,10 @@
 """Generic SQL query execution tool with dependency injection."""
 
-from typing import Any, Dict, List, Optional, Type, cast
+from typing import Any, Dict, List, Optional, Tuple, Type, cast
 import uuid
+
+import pandas as pd
+
 from starquery.core.tool import Tool, ToolContext, ToolResult
 from starquery.components import (
     UiComponent,
@@ -21,6 +24,30 @@ from starquery.integrations.local import LocalFileSystem
 
 _RESULT_SET_KEYWORDS = {"SELECT", "WITH", "SHOW", "DESC", "DESCRIBE", "EXPLAIN"}
 
+# About 5,000 tokens: a few hundred rows of a typical aggregate result.
+DEFAULT_MAX_RESULT_CHARS = 20_000
+
+
+def _csv_preview(df: pd.DataFrame, csv_content: str, max_chars: int) -> Tuple[str, int]:
+    """Return the longest CSV prefix of whole rows within ``max_chars``.
+
+    Rows are rendered by pandas exactly as in the saved file, so values that
+    contain commas or newlines stay intact. Returns ``(text, rows_shown)``.
+    """
+    if len(csv_content) <= max_chars:
+        return csv_content, len(df)
+    lo, hi = 0, len(df) - 1  # the full result is known not to fit
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(df.head(mid).to_csv(index=False)) <= max_chars:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo == 0:
+        # Not even the first row fits: show it cut short rather than nothing.
+        return df.head(1).to_csv(index=False)[:max_chars] + " [cut off]\n", 1
+    return df.head(lo).to_csv(index=False), lo
+
 
 class RunSqlTool(Tool[RunSqlToolArgs]):
     """Tool that executes SQL queries using an injected SqlRunner implementation."""
@@ -32,6 +59,7 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
         custom_tool_name: Optional[str] = None,
         custom_tool_description: Optional[str] = None,
         read_only: bool = True,
+        max_result_chars: int = DEFAULT_MAX_RESULT_CHARS,
     ):
         """Initialize the tool with a SqlRunner implementation.
 
@@ -43,8 +71,14 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
             read_only: Reject anything but a single SELECT/WITH/SHOW/DESCRIBE/EXPLAIN
                 statement before it reaches the database (default True). Keep the
                 database user read-only as well; this check is defence in depth.
+            max_result_chars: Most characters of a result the model reads, as
+                CSV. Longer results are cut at a whole row and the model is told
+                how many rows it saw. API clients always get every row.
         """
+        if max_result_chars < 1:
+            raise ValueError("max_result_chars must be at least 1")
         self.sql_runner = sql_runner
+        self.max_result_chars = max_result_chars
         self.file_system = file_system or LocalFileSystem()
         self._custom_name = custom_tool_name
         self._custom_description = custom_tool_description
@@ -127,22 +161,34 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
                         filename, csv_content, context, overwrite=True
                     )
 
-                    # Create result text for LLM with truncated results
-                    results_preview = csv_content
-                    if len(results_preview) > 1000:
-                        results_preview = (
-                            results_preview[:1000]
-                            + "\n(Results truncated to 1000 characters. FOR LARGE RESULTS YOU DO NOT NEED TO SUMMARIZE THESE RESULTS OR PROVIDE OBSERVATIONS. THE NEXT STEP SHOULD BE A VISUALIZE_DATA CALL)"
-                        )
-
-                    result = f"{results_preview}\n\nResults saved to file: {filename}\n\n**IMPORTANT: FOR VISUALIZE_DATA USE FILENAME: {filename}**"
-
+                    # The model reads as much of the result as fits; the user
+                    # gets every row through the table component.
+                    preview, rows_shown = _csv_preview(
+                        df, csv_content, self.max_result_chars
+                    )
+                    notes: List[str] = []
                     row_cap_hit = bool(df.attrs.get("truncated"))
                     if row_cap_hit:
+                        notes.append(
+                            f"NOTE: the database result was cut off at {row_count} "
+                            "rows (row cap), so it is incomplete."
+                        )
+                    if rows_shown < row_count:
+                        notes.append(
+                            f"NOTE: showing the first {rows_shown} of {row_count} rows "
+                            f"(limit {self.max_result_chars:,} characters). The user "
+                            "sees every row as a table."
+                        )
+                    if notes:
+                        notes.append(
+                            "Do not compute totals, averages or rankings from the "
+                            "rows below; run an aggregating or filtered query instead."
+                        )
+                        result = "\n".join(notes) + "\n\n" + preview
+                    else:
                         result = (
-                            f"NOTE: the result was cut off at {row_count} rows (row cap). "
-                            "Totals computed from these rows are incomplete; aggregate "
-                            "or filter in SQL instead.\n\n" + result
+                            f"{row_count} row(s). The user sees them as a table.\n\n"
+                            + preview
                         )
 
                     # Create DataFrame component for UI
@@ -164,6 +210,7 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
                         "results": results_data,
                         "output_file": filename,
                         "truncated": row_cap_hit,
+                        "rows_shown_to_llm": rows_shown,
                     }
             else:
                 # Writes (only reachable with read_only=False). Runners report

@@ -29,14 +29,20 @@ What changed from upstream is listed under
    people use ("revenue", "active customer") to SQL. A small glossary sits in
    the system prompt; a large one adds the entries matching each question.
    Notes saved in agent memory that match the question are added too.
-3. Claude writes a query and calls the `run_sql` tool.
+3. Claude writes a query and calls the `run_sql` tool. The SQL rules tell it to
+   compute totals, averages and rankings in StarRocks, never from returned
+   rows.
 4. `run_sql` rejects anything that is not one read-only statement (`SELECT`,
    `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` without `ANALYZE`; no `INTO OUTFILE`).
    It then runs the query with a per-query timeout and a row cap.
-5. The model gets the first 1,000 characters of the result as CSV, plus a note
-   when the row cap cut the result off. The full result is written to a CSV
-   file (see [Files on disk](#files-on-disk)), and API clients receive every
-   row as a table component.
+5. The model reads the result as CSV, up to 20,000 characters (a few hundred
+   rows of a typical aggregate). A longer result is cut at a whole row, and
+   the model is told how many rows it saw out of how many, and to re-query with
+   aggregation rather than work from a partial result. It gets the same warning
+   when the row cap cut the result off. Set the limit with
+   `RunSqlTool(..., max_result_chars=...)`. API clients receive every row as a
+   table component, and the full result is written to a CSV file (see
+   [Files on disk](#files-on-disk)).
 6. Claude reads the result, fixes its query if it errored, and answers.
 
 The read-only check is defence in depth. Connect `run_sql` as a StarRocks user
@@ -398,7 +404,9 @@ If you are porting code written against upstream:
   writes.
 - **`run_sql` results** now include CTE (`WITH`) and `SHOW` output, keep column
   names on empty results, report affected rows correctly, and say when the row
-  cap truncated them.
+  cap truncated them. The model reads up to 20,000 characters of a result
+  (was 1,000), cut at a whole row, and is no longer pointed at a
+  `visualize_data` tool.
 - **`AnthropicLlmService`** defaults to `claude-opus-5-5`, no longer sends
   `temperature`, and takes new `effort`, `max_tokens`, `refusal_fallback` and
   `prompt_caching` arguments; see [Claude settings](#claude-settings).

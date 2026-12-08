@@ -77,7 +77,8 @@ Rules for every query you run:
 - Quote identifiers that are reserved words or contain special characters with backticks.
 - Filter on partition / date columns where possible, and select only the columns you need (avoid SELECT * on wide tables).
 - Add LIMIT (at most 1000) to exploratory and row-level queries. Aggregations do not need it.
-- Results are capped server-side; if a result says it was truncated, aggregate or filter instead of paging through rows.
+- Compute totals, averages, counts, shares and rankings in SQL (GROUP BY, window functions), never by adding up or comparing returned rows yourself.
+- Results are capped, and you may see only the first rows of a long one; if a result says rows were cut off, aggregate or filter instead of paging through rows.
 - Dates: date_trunc('day'|'week'|'month'|..., col), DATE_FORMAT(col, '%Y-%m-%d'), date_add(col, INTERVAL n DAY), days_diff(a, b), CURDATE(), NOW().
 - Large distinct counts: approx_count_distinct(col) is much cheaper than COUNT(DISTINCT col) when an estimate is acceptable.
 - Integer division truncates in some contexts; cast to DOUBLE or DECIMAL before dividing ratios.
