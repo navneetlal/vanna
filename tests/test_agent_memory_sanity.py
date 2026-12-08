@@ -32,12 +32,12 @@ class TestAgentMemoryInterface:
     """Test that the AgentMemory interface is properly defined."""
 
     def test_agent_memory_is_abstract(self):
-        from vanna.capabilities.agent_memory import AgentMemory
+        from starquery.capabilities.agent_memory import AgentMemory
 
         assert issubclass(AgentMemory, ABC)
 
     def test_agent_memory_has_required_abstract_async_methods(self):
-        from vanna.capabilities.agent_memory import AgentMemory
+        from starquery.capabilities.agent_memory import AgentMemory
 
         for method_name in REQUIRED_METHODS:
             method = getattr(AgentMemory, method_name)
@@ -53,7 +53,7 @@ class TestMemoryModels:
     def test_tool_memory(self):
         from pydantic import BaseModel
 
-        from vanna.capabilities.agent_memory import ToolMemory
+        from starquery.capabilities.agent_memory import ToolMemory
 
         assert issubclass(ToolMemory, BaseModel)
         fields = ToolMemory.model_fields.keys()
@@ -78,7 +78,10 @@ class TestMemoryModels:
         assert memory.success is True  # Default value
 
     def test_tool_memory_search_result(self):
-        from vanna.capabilities.agent_memory import ToolMemory, ToolMemorySearchResult
+        from starquery.capabilities.agent_memory import (
+            ToolMemory,
+            ToolMemorySearchResult,
+        )
 
         memory = ToolMemory(question="test", tool_name="test_tool", args={})
         result = ToolMemorySearchResult(memory=memory, similarity_score=0.95, rank=1)
@@ -89,7 +92,7 @@ class TestMemoryModels:
     def test_text_memory(self):
         from pydantic import BaseModel
 
-        from vanna.capabilities.agent_memory import TextMemory
+        from starquery.capabilities.agent_memory import TextMemory
 
         assert issubclass(TextMemory, BaseModel)
         fields = TextMemory.model_fields.keys()
@@ -100,7 +103,10 @@ class TestMemoryModels:
         assert memory.content == "Remember edge cases"
 
     def test_text_memory_search_result(self):
-        from vanna.capabilities.agent_memory import TextMemory, TextMemorySearchResult
+        from starquery.capabilities.agent_memory import (
+            TextMemory,
+            TextMemorySearchResult,
+        )
 
         memory = TextMemory(content="Example memory")
         result = TextMemorySearchResult(memory=memory, similarity_score=0.88, rank=2)
@@ -113,8 +119,8 @@ class TestChromaDBAgentMemory:
 
     def test_chromadb_implements_agent_memory(self):
         pytest.importorskip("chromadb")
-        from vanna.capabilities.agent_memory import AgentMemory
-        from vanna.integrations.chromadb import ChromaAgentMemory
+        from starquery.capabilities.agent_memory import AgentMemory
+        from starquery.integrations.chromadb import ChromaAgentMemory
 
         assert issubclass(ChromaAgentMemory, AgentMemory)
         for method_name in REQUIRED_METHODS:
@@ -125,7 +131,7 @@ class TestChromaDBAgentMemory:
 
     def test_chromadb_instantiation(self, tmp_path):
         pytest.importorskip("chromadb")
-        from vanna.integrations.chromadb import ChromaAgentMemory
+        from starquery.integrations.chromadb import ChromaAgentMemory
 
         memory = ChromaAgentMemory(
             persist_directory=str(tmp_path), collection_name="test"
@@ -138,15 +144,15 @@ class TestDemoAgentMemory:
     """Sanity tests for DemoAgentMemory (in-memory) implementation."""
 
     def test_demo_implements_agent_memory(self):
-        from vanna.capabilities.agent_memory import AgentMemory
-        from vanna.integrations.local.agent_memory import DemoAgentMemory
+        from starquery.capabilities.agent_memory import AgentMemory
+        from starquery.integrations.local.agent_memory import DemoAgentMemory
 
         assert issubclass(DemoAgentMemory, AgentMemory)
         for method_name in REQUIRED_METHODS:
             assert hasattr(DemoAgentMemory, method_name)
 
     def test_demo_instantiation(self):
-        from vanna.integrations.local.agent_memory import DemoAgentMemory
+        from starquery.integrations.local.agent_memory import DemoAgentMemory
 
         memory = DemoAgentMemory(max_items=100)
         assert memory._max_items == 100

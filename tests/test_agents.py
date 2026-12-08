@@ -1,14 +1,14 @@
 """
-Simple end-to-end tests for Vanna agents.
+Simple end-to-end tests for StarQuery agents.
 
 Tests use agent.send_message and validate the response components.
 """
 
 import os
 import pytest
-from vanna.core.user import User
-from vanna.core.user.resolver import UserResolver
-from vanna.core.user.request_context import RequestContext
+from starquery.core.user import User
+from starquery.core.user.resolver import UserResolver
+from starquery.core.user.request_context import RequestContext
 
 
 class SimpleUserResolver(UserResolver):
@@ -22,12 +22,12 @@ class SimpleUserResolver(UserResolver):
 
 def create_agent(llm_service, sql_runner):
     """Helper to create a configured agent."""
-    from vanna import Agent, AgentConfig
-    from vanna.core.registry import ToolRegistry
-    from vanna.tools import RunSqlTool
-    from vanna.integrations.local.file_system import LocalFileSystem
-    from vanna.integrations.local.agent_memory import DemoAgentMemory
-    from vanna.tools.agent_memory import (
+    from starquery import Agent, AgentConfig
+    from starquery.core.registry import ToolRegistry
+    from starquery.tools import RunSqlTool
+    from starquery.integrations.local.file_system import LocalFileSystem
+    from starquery.integrations.local.agent_memory import DemoAgentMemory
+    from starquery.tools.agent_memory import (
         SaveQuestionToolArgsTool,
         SearchSavedCorrectToolUsesTool,
     )
@@ -109,7 +109,7 @@ async def _assert_top_artist(agent, expected_artist="Iron Maiden"):
 @pytest.mark.asyncio
 async def test_anthropic_top_artist(chinook_db):
     """Test Anthropic agent finding the top artist by sales."""
-    from vanna.integrations.anthropic import AnthropicLlmService
+    from starquery.integrations.anthropic import AnthropicLlmService
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
     llm = AnthropicLlmService(api_key=api_key)
@@ -122,7 +122,7 @@ async def test_anthropic_top_artist(chinook_db):
 @pytest.mark.asyncio
 async def test_openai_top_artist(chinook_db):
     """Test OpenAI agent finding the top artist by sales."""
-    from vanna.integrations.openai import OpenAILlmService
+    from starquery.integrations.openai import OpenAILlmService
 
     api_key = os.getenv("OPENAI_API_KEY")
     llm = OpenAILlmService(api_key=api_key, model="gpt-5")

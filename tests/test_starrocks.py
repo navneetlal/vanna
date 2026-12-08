@@ -15,8 +15,8 @@ import pytest
 
 pytest.importorskip("pymysql")
 
-from vanna.capabilities.sql_runner import RunSqlToolArgs  # noqa: E402
-from vanna.integrations.starrocks import (  # noqa: E402
+from starquery.capabilities.sql_runner import RunSqlToolArgs  # noqa: E402
+from starquery.integrations.starrocks import (  # noqa: E402
     STARROCKS_SQL_RULES,
     StarRocksRunner,
     StarRocksSchemaLoader,
@@ -295,7 +295,9 @@ class TestSchemaLoader:
             ["s", "t", "c", "ty", "k", "cm"],
             [tuple(r) for r in COLUMN_ROWS],
         )
-        loader = StarRocksSchemaLoader(runner, databases=["analytics"], catalog="lake")
+        loader = StarRocksSchemaLoader(
+            runner, databases=["analytics"], catalog="lake", value_stats=False
+        )
         text = loader.load_sync()
         # metadata queries are not subject to the runner's row cap
         assert "orders_v" in text
@@ -304,7 +306,189 @@ class TestSchemaLoader:
         assert params == ["analytics"]
 
 
+STATS_TABLE_ROWS = [
+    ["shop", "orders", "BASE TABLE", ""],
+    ["shop", "orders_v", "VIEW", ""],
+]
+STATS_COLUMN_ROWS = [
+    ["shop", "orders", "id", "bigint(20)", "PRI", ""],
+    ["shop", "orders", "status", "varchar(32)", "", ""],
+    ["shop", "orders", "note", "varchar(65533)", "", ""],
+    ["shop", "orders", "customer_email", "varchar(128)", "", ""],
+    ["shop", "orders", "region", "char(8)", "", None],
+    ["shop", "orders", "created_at", "datetime", "", ""],
+    ["shop", "orders", "order date", "date", "", ""],
+    ["shop", "orders_v", "status", "varchar(32)", "", ""],
+]
+TEXT_SAMPLE_SQL = "SELECT /*+ SET_VAR(query_timeout = 5) */ `status`, `note`, `region`"
+TIME_SQL = "SELECT /*+ SET_VAR(query_timeout = 5) */ MIN(`created_at`)"
+
+
+def _stats_server(server):
+    server.responses["SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE"] = (
+        ["s", "t", "ty", "c"],
+        [tuple(r) for r in STATS_TABLE_ROWS],
+    )
+    server.responses["SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME"] = (
+        ["s", "t", "c", "ty", "k", "cm"],
+        [tuple(r) for r in STATS_COLUMN_ROWS],
+    )
+
+
+class TestValueStats:
+    def _loader(self, runner, **kwargs):
+        return StarRocksSchemaLoader(
+            runner, databases=["shop"], stats_query_timeout=5, **kwargs
+        )
+
+    def test_values_and_ranges_rendered(self):
+        import datetime as dt
+
+        runner, server = make_runner(max_rows=1)
+        _stats_server(server)
+        sample = [("PAID", f"note {i}", "EU") for i in range(5)]
+        sample += [("SHIPPED", f"other {i}", "O'NEIL") for i in range(3)]
+        sample += [(None, "x", None)]
+        server.responses[TEXT_SAMPLE_SQL] = (["status", "note", "region"], sample)
+        server.responses[TIME_SQL] = (
+            ["a", "b", "c", "d"],
+            [
+                (
+                    dt.datetime(2024, 1, 2, 3, 4, 5),
+                    dt.datetime(2026, 12, 7, 23, 0, 0),
+                    dt.date(2024, 1, 1),
+                    dt.date(2026, 12, 7),
+                )
+            ],
+        )
+
+        text = self._loader(runner, stats_max_values=3).load_sync()
+
+        assert "  status varchar(32)  (values: 'PAID', 'SHIPPED')" in text
+        assert "  region char(8)  (values: 'EU', 'O''NEIL')" in text
+        # more distinct values than stats_max_values: not listed
+        assert "  note varchar(65533)\n" in text
+        assert (
+            "  created_at datetime  (range: 2024-01-02 03:04:05 .. 2026-12-07 23:00:00)"
+            in text
+        )
+        assert "  `order date` date  (range: 2024-01-01 .. 2026-12-07)" in text
+        assert "Column notes:" in text and "10,000 rows" in text
+
+        executed = [sql for sql, _ in server.connections[0].executed]
+        sample_sql = next(s for s in executed if s.startswith(TEXT_SAMPLE_SQL))
+        assert sample_sql.endswith("FROM `shop`.`orders` LIMIT 10000")
+        # sensitive-looking column never sampled, views never queried
+        assert not any("customer_email" in s for s in executed)
+        assert not any("orders_v" in s for s in executed if "SET_VAR" in s)
+
+    def test_long_or_multiline_values_not_listed(self):
+        runner, server = make_runner()
+        _stats_server(server)
+        server.responses[TEXT_SAMPLE_SQL] = (
+            ["status", "note", "region"],
+            [("A" * 61, "line1\nline2", "EU")],
+        )
+        server.responses[TIME_SQL] = (["a", "b", "c", "d"], [(None, None, None, None)])
+        text = self._loader(runner).load_sync()
+        assert "status varchar(32)\n" in text
+        assert "note varchar(65533)\n" in text
+        assert "(values: 'EU')" in text
+        assert "range:" not in text
+
+    def test_failed_stats_queries_are_skipped(self):
+        runner, server = make_runner()
+        _stats_server(server)
+        server.responses[TEXT_SAMPLE_SQL] = FakeProgrammingError("timeout")
+        server.responses[TIME_SQL] = FakeProgrammingError("no privilege")
+        text = self._loader(runner).load_sync()
+        assert "shop.orders" in text and "values:" not in text and "range:" not in text
+        assert "Column notes:" not in text
+
+    def test_stats_can_be_limited_or_disabled(self):
+        for kwargs in ({"value_stats": False}, {"stats_max_tables": 0}):
+            runner, server = make_runner()
+            _stats_server(server)
+            self._loader(runner, **kwargs).load_sync()
+            assert not any(
+                "SET_VAR" in sql for sql, _ in server.connections[0].executed
+            )
+
+    def test_custom_exclusions_and_catalog(self):
+        runner, server = make_runner()
+        _stats_server(server)
+        loader = StarRocksSchemaLoader(
+            runner,
+            databases=["shop"],
+            catalog="lake",
+            stats_exclude=["shop.orders.note", "REGION"],
+            stats_query_timeout=5,
+        )
+        server.responses[
+            "SELECT /*+ SET_VAR(query_timeout = 5) */ `status`, `customer_email`"
+        ] = (
+            ["status", "customer_email"],
+            [("PAID", "a@example.com")],
+        )
+        server.responses[TIME_SQL] = (["a", "b", "c", "d"], [(None, None, None, None)])
+        text = loader.load_sync()
+        executed = [sql for sql, _ in server.connections[0].executed]
+        sample_sql = next(s for s in executed if "`status`" in s and "SET_VAR" in s)
+        # custom patterns replace the defaults and match case-insensitively
+        assert "`note`" not in sample_sql and "`region`" not in sample_sql
+        assert "FROM `lake`.`shop`.`orders`" in sample_sql
+        assert "(values: 'a@example.com')" in text
+
+
 class TestPromptBuilder:
+    async def test_stale_schema_refreshes_in_background(self):
+        import asyncio
+
+        versions = iter(["schema v1", "schema v2"])
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class Loader:
+            async def load(self):
+                version = next(versions)
+                if version == "schema v2":
+                    started.set()
+                    await release.wait()
+                return version
+
+        builder = StarRocksSystemPromptBuilder(
+            schema_loader=Loader(),  # type: ignore[arg-type]
+            ttl_seconds=0,
+        )
+        assert await builder.get_schema() == "schema v1"
+        # stale: served immediately while the reload runs in the background
+        assert await builder.get_schema() == "schema v1"
+        await started.wait()
+        assert await builder.get_schema() == "schema v1"
+        release.set()
+        await builder._refresh
+        builder.ttl_seconds = 3600
+        assert await builder.get_schema() == "schema v2"
+
+    async def test_failed_refresh_keeps_old_schema(self):
+        calls = []
+
+        class Loader:
+            async def load(self):
+                calls.append(1)
+                if len(calls) > 1:
+                    raise RuntimeError("StarRocks down")
+                return "schema v1"
+
+        builder = StarRocksSystemPromptBuilder(
+            schema_loader=Loader(),  # type: ignore[arg-type]
+            ttl_seconds=0,
+        )
+        assert await builder.get_schema() == "schema v1"
+        assert await builder.get_schema() == "schema v1"
+        await builder._refresh
+        assert await builder.get_schema() == "schema v1"
+
     async def test_prompt_includes_rules_and_cached_schema(self):
         calls = []
 
@@ -317,7 +501,7 @@ class TestPromptBuilder:
             schema_loader=Loader(),  # type: ignore[arg-type]
             extra_instructions="Revenue means SUM(amount) of completed orders.",
         )
-        from vanna.core.user import User
+        from starquery.core.user import User
 
         user = User(id="u", email="u@example.com")
         first = await builder.build_system_prompt(user, [])
@@ -351,6 +535,10 @@ async def test_live_starrocks():
 
         dbs = runner.execute("SHOW DATABASES")
         assert "information_schema" in set(dbs.iloc[:, 0])
+
+        # the per-query timeout hint used for value statistics
+        hinted = runner.execute("SELECT /*+ SET_VAR(query_timeout = 5) */ 1 AS one")
+        assert hinted.to_dict("records") == [{"one": 1}]
 
         many = runner.execute("SELECT * FROM TABLE(generate_series(1, 100))")
         assert len(many) == 5 and many.attrs["truncated"]

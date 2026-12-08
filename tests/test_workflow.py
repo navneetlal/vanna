@@ -5,15 +5,15 @@ Tests for the default workflow handler, including memory display and deletion.
 import pytest
 import uuid
 from datetime import datetime
-from vanna.core.workflow.default import DefaultWorkflowHandler
-from vanna.core.user import User
-from vanna.core.user.resolver import UserResolver
-from vanna.core.user.request_context import RequestContext
-from vanna.core.storage import Conversation
-from vanna.core.tool import ToolContext
-from vanna.capabilities.agent_memory import ToolMemory, TextMemory
-from vanna.integrations.local.agent_memory import DemoAgentMemory
-from vanna.core.rich_component import ComponentType
+from starquery.core.workflow.default import DefaultWorkflowHandler
+from starquery.core.user import User
+from starquery.core.user.resolver import UserResolver
+from starquery.core.user.request_context import RequestContext
+from starquery.core.storage import Conversation
+from starquery.core.tool import ToolContext
+from starquery.capabilities.agent_memory import ToolMemory, TextMemory
+from starquery.integrations.local.agent_memory import DemoAgentMemory
+from starquery.core.rich_component import ComponentType
 
 
 class SimpleUserResolver(UserResolver):
@@ -586,7 +586,7 @@ class TestWorkflowComponentStructure:
         card_found = False
         for component in result.components:
             if hasattr(component.rich_component, "type"):
-                from vanna.core.rich_component import ComponentType
+                from starquery.core.rich_component import ComponentType
 
                 if component.rich_component.type == ComponentType.CARD:
                     card_found = True
@@ -611,7 +611,7 @@ class TestStarterUI:
         # Mock tool registry with SQL tool
         class MockToolRegistryWithSQL:
             async def get_schemas(self, user):
-                from vanna.core.tool import ToolSchema
+                from starquery.core.tool import ToolSchema
 
                 return [
                     ToolSchema(name="run_sql", description="Run SQL", parameters={})
@@ -640,7 +640,7 @@ class TestStarterUI:
         # Mock tool registry with SQL tool
         class MockToolRegistryWithSQL:
             async def get_schemas(self, user):
-                from vanna.core.tool import ToolSchema
+                from starquery.core.tool import ToolSchema
 
                 return [
                     ToolSchema(name="run_sql", description="Run SQL", parameters={})
@@ -655,7 +655,7 @@ class TestStarterUI:
         assert len(components) == 1
         rich_text = components[0].rich_component
         assert rich_text.type == ComponentType.TEXT
-        assert "Welcome to Vanna AI" in rich_text.content
+        assert "Welcome to StarQuery" in rich_text.content
         # User view should be simple and not mention memory management
         assert "Memory Management" not in rich_text.content
         assert "Admin" not in rich_text.content
@@ -673,7 +673,7 @@ class TestStarterUI:
         # Mock tool registry with SQL and memory tools
         class MockToolRegistryComplete:
             async def get_schemas(self, user):
-                from vanna.core.tool import ToolSchema
+                from starquery.core.tool import ToolSchema
 
                 return [
                     ToolSchema(name="run_sql", description="Run SQL", parameters={}),
@@ -724,7 +724,7 @@ class TestStarterUI:
         # Mock tool registry with only SQL
         class MockToolRegistrySQL:
             async def get_schemas(self, user):
-                from vanna.core.tool import ToolSchema
+                from starquery.core.tool import ToolSchema
 
                 return [
                     ToolSchema(name="run_sql", description="Run SQL", parameters={}),

@@ -25,21 +25,24 @@ jobs:
       - name: Install
         run: uv pip install -e ".[dev,all]"
       - name: Ruff format
-        run: ruff format --check src/vanna/ tests/
+        run: ruff format --check src/starquery/ tests/
       - name: Ruff lint
-        run: ruff check src/vanna/ tests/
+        run: ruff check src/starquery/ tests/
       - name: Mypy (strict, core)
         run: >-
           mypy --strict
-          src/vanna/tools src/vanna/core src/vanna/capabilities
-          src/vanna/agents src/vanna/utils src/vanna/components
+          src/starquery/tools src/starquery/core src/starquery/capabilities
+          src/starquery/agents src/starquery/utils src/starquery/components
+          src/starquery/glossary
+      - name: Glossary sample
+        run: python -m starquery.glossary check docs/glossary.example.yaml --no-database
       - name: Mypy (integrations and server)
         run: >-
           mypy
-          src/vanna/servers src/vanna/integrations/anthropic
-          src/vanna/integrations/starrocks src/vanna/integrations/mysql
-          src/vanna/integrations/sqlite
-          src/vanna/integrations/openai/embeddings.py src/vanna/examples
+          src/starquery/servers src/starquery/integrations/anthropic
+          src/starquery/integrations/starrocks src/starquery/integrations/mysql
+          src/starquery/integrations/sqlite
+          src/starquery/integrations/openai/embeddings.py src/starquery/examples
 
   test:
     runs-on: ubuntu-latest

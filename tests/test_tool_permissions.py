@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel, Field
 from typing import Type, TypeVar, Union
 
-from vanna.core.tool import (
+from starquery.core.tool import (
     Tool,
     ToolContext,
     ToolResult,
@@ -14,10 +14,10 @@ from vanna.core.tool import (
     ToolRejection,
     ToolSchema,
 )
-from vanna.core.user import User
-from vanna.core.registry import ToolRegistry
-from vanna.components import UiComponent, SimpleTextComponent
-from vanna.integrations.local.agent_memory import DemoAgentMemory
+from starquery.core.user import User
+from starquery.core.registry import ToolRegistry
+from starquery.components import UiComponent, SimpleTextComponent
+from starquery.integrations.local.agent_memory import DemoAgentMemory
 
 T = TypeVar("T")
 
@@ -788,11 +788,11 @@ async def test_transform_args_called_during_agent_send_message():
     print("\n=== transform_args in Agent.send_message Test ===")
 
     # Import necessary components
-    from vanna import Agent
-    from vanna.core.user.resolver import UserResolver
-    from vanna.core.user.request_context import RequestContext
-    from vanna.core.llm import LlmService, LlmRequest, LlmResponse, LlmMessage
-    from vanna.core.agent.config import AgentConfig
+    from starquery import Agent
+    from starquery.core.user.resolver import UserResolver
+    from starquery.core.user.request_context import RequestContext
+    from starquery.core.llm import LlmService, LlmRequest, LlmResponse, LlmMessage
+    from starquery.core.agent.config import AgentConfig
 
     # Create a custom registry that tracks transform_args calls
     class InstrumentedAgentRegistry(ToolRegistry):
@@ -844,7 +844,7 @@ async def test_transform_args_called_during_agent_send_message():
 
         async def stream_request(self, request: LlmRequest):
             # Yield a single chunk with tool call
-            from vanna.core.llm import LlmStreamChunk
+            from starquery.core.llm import LlmStreamChunk
 
             yield LlmStreamChunk(
                 content="I'll use the mock tool",

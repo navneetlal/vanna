@@ -4,15 +4,15 @@ Tests for agent memory tools, including UI feature access control.
 
 import pytest
 import uuid
-from vanna.tools.agent_memory import (
+from starquery.tools.agent_memory import (
     SearchSavedCorrectToolUsesTool,
     SearchSavedCorrectToolUsesParams,
 )
-from vanna.core.tool import ToolContext
-from vanna.core.user import User
-from vanna.core.agent.config import UiFeature
-from vanna.integrations.local.agent_memory import DemoAgentMemory
-from vanna.core.rich_component import ComponentType
+from starquery.core.tool import ToolContext
+from starquery.core.user import User
+from starquery.core.agent.config import UiFeature
+from starquery.integrations.local.agent_memory import DemoAgentMemory
+from starquery.core.rich_component import ComponentType
 
 
 @pytest.fixture

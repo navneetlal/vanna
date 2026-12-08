@@ -10,9 +10,9 @@ import asyncio
 import tempfile
 import shutil
 import os
-from vanna.core.user import User
-from vanna.core.tool import ToolContext
-from vanna.integrations.local.agent_memory import DemoAgentMemory
+from starquery.core.user import User
+from starquery.core.tool import ToolContext
+from starquery.integrations.local.agent_memory import DemoAgentMemory
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def create_test_context(test_user, agent_memory):
 def chromadb_memory():
     """Create ChromaDB memory instance."""
     try:
-        from vanna.integrations.chromadb import ChromaAgentMemory
+        from starquery.integrations.chromadb import ChromaAgentMemory
 
         temp_dir = tempfile.mkdtemp()
         memory = ChromaAgentMemory(

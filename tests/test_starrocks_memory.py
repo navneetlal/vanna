@@ -22,15 +22,15 @@ import pytest
 
 pytest.importorskip("pymysql")
 
-from vanna.capabilities.agent_memory import TextEmbedder  # noqa: E402
-from vanna.core.tool import ToolContext  # noqa: E402
-from vanna.core.user import User  # noqa: E402
-from vanna.integrations.local.agent_memory import DemoAgentMemory  # noqa: E402
-from vanna.integrations.starrocks import (  # noqa: E402
+from starquery.capabilities.agent_memory import TextEmbedder  # noqa: E402
+from starquery.core.tool import ToolContext  # noqa: E402
+from starquery.core.user import User  # noqa: E402
+from starquery.integrations.local.agent_memory import DemoAgentMemory  # noqa: E402
+from starquery.integrations.starrocks import (  # noqa: E402
     StarRocksAgentMemory,
     StarRocksRunner,
 )
-from vanna.integrations.starrocks.agent_memory import _vector_literal  # noqa: E402
+from starquery.integrations.starrocks.agent_memory import _vector_literal  # noqa: E402
 
 
 class FakeEmbedder:
@@ -104,7 +104,7 @@ def test_rejects_bad_identifiers_and_external_catalog():
 
 def test_create_table_sql():
     sql = _memory(FakeRunner(), replication_num=1).create_table_sql()
-    assert sql.startswith("CREATE TABLE IF NOT EXISTS `ops`.`vanna_agent_memory`")
+    assert sql.startswith("CREATE TABLE IF NOT EXISTS `ops`.`starquery_agent_memory`")
     assert "`embedding` ARRAY<FLOAT> NOT NULL" in sql
     assert "PRIMARY KEY (`memory_id`)" in sql
     assert sql.endswith('PROPERTIES ("replication_num" = "1")')
@@ -133,7 +133,7 @@ async def test_save_tool_usage_binds_values_and_inlines_vector():
         metadata={"source": "test"},
     )
     ((sql, params, max_rows),) = runner.calls
-    assert sql.startswith("INSERT INTO `ops`.`vanna_agent_memory`")
+    assert sql.startswith("INSERT INTO `ops`.`starquery_agent_memory`")
     assert sql.endswith("array<float>[0.500000000,-0.250000000,0.125000000])")
     assert max_rows is None
     memory_id, kind, created_at, created_by, text, tool, args, success, meta, model = (
@@ -240,7 +240,8 @@ async def test_search_text_memories_and_recent():
 
     found = await memory.search_text_memories("revenue definition", _context())
     assert found[0].memory.content == "Revenue is net of refunds."
-    assert runner.calls[0][1] == ["text", "fake-embed:3", 0.7, 10]
+    # question-to-note similarity is lower than question-to-question
+    assert runner.calls[0][1] == ["text", "fake-embed:3", 0.35, 10]
 
     recent = await memory.get_recent_text_memories(_context(), limit=3)
     assert [m.memory_id for m in recent] == ["t1"]
@@ -260,7 +261,7 @@ async def test_delete_counts_first_and_skips_delete_when_missing():
     assert count_sql.startswith("SELECT COUNT(*)")
     assert (
         delete_sql
-        == "DELETE FROM `ops`.`vanna_agent_memory` WHERE kind = %s AND memory_id = %s"
+        == "DELETE FROM `ops`.`starquery_agent_memory` WHERE kind = %s AND memory_id = %s"
     )
     assert count_params == delete_params == ["tool", "m1"]
 
@@ -301,7 +302,7 @@ async def test_embedder_failure_is_reported():
 
 async def test_openai_embedder_orders_by_index_and_passes_dimensions():
     pytest.importorskip("openai")
-    from vanna.integrations.openai import OpenAIEmbedder
+    from starquery.integrations.openai import OpenAIEmbedder
 
     calls = []
 
@@ -354,7 +355,7 @@ async def test_live_memory_round_trip():
         user=os.getenv("STARROCKS_USER", "root"),
         password=os.getenv("STARROCKS_PASSWORD", ""),
     )
-    database = os.getenv("STARROCKS_MEMORY_TEST_DATABASE", "vanna_test")
+    database = os.getenv("STARROCKS_MEMORY_TEST_DATABASE", "starquery_test")
     table = f"memory_{uuid.uuid4().hex[:8]}"
     runner.execute(f"CREATE DATABASE IF NOT EXISTS `{database}`")
     memory = StarRocksAgentMemory(

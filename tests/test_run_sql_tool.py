@@ -9,14 +9,14 @@ import uuid
 
 import pytest
 
-from vanna.capabilities.sql_runner import SqlNotAllowedError, check_read_only
-from vanna.core.tool import ToolContext
-from vanna.core.user import User
-from vanna.integrations.local import LocalFileSystem
-from vanna.integrations.local.agent_memory import DemoAgentMemory
-from vanna.integrations.sqlite import SqliteRunner
-from vanna.tools import RunSqlTool
-from vanna.capabilities.sql_runner import RunSqlToolArgs
+from starquery.capabilities.sql_runner import SqlNotAllowedError, check_read_only
+from starquery.core.tool import ToolContext
+from starquery.core.user import User
+from starquery.integrations.local import LocalFileSystem
+from starquery.integrations.local.agent_memory import DemoAgentMemory
+from starquery.integrations.sqlite import SqliteRunner
+from starquery.tools import RunSqlTool
+from starquery.capabilities.sql_runner import RunSqlToolArgs
 
 
 @pytest.fixture
@@ -96,7 +96,7 @@ class TestRunSqlToolResults:
     async def test_row_cap_is_reported_to_model(self, tmp_path, context):
         import pandas as pd
 
-        from vanna.capabilities.sql_runner import SqlRunner
+        from starquery.capabilities.sql_runner import SqlRunner
 
         class CappedRunner(SqlRunner):
             async def run_sql(self, args, context):

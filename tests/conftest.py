@@ -1,5 +1,5 @@
 """
-Pytest configuration and shared fixtures for Vanna v2 test suite.
+Pytest configuration and shared fixtures for the StarQuery test suite.
 """
 
 import os
@@ -62,7 +62,7 @@ def chinook_db(tmp_path_factory):
     Uses session scope so the database is only downloaded once per test session.
     """
     import httpx
-    from vanna.integrations.sqlite import SqliteRunner
+    from starquery.integrations.sqlite import SqliteRunner
 
     tmp_path = tmp_path_factory.mktemp("data")
     db_path = tmp_path / "Chinook.sqlite"

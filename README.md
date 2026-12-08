@@ -1,9 +1,9 @@
-# Vanna (StarRocks fork)
+# StarQuery
 
 Ask analytics questions in plain English; get SQL run against StarRocks and an
 answer back.
 
-This is a maintained fork of [vanna-ai/vanna](https://github.com/vanna-ai/vanna)
+StarQuery started as a fork of [vanna-ai/vanna](https://github.com/vanna-ai/vanna)
 2.0.2, which upstream has archived. It keeps only what answering questions over
 StarRocks needs:
 
@@ -21,8 +21,14 @@ What changed from upstream is listed under
 
 1. The system prompt carries StarRocks SQL rules plus the schema of the
    databases you list (tables, views, columns, types, keys, comments), read from
-   `information_schema` and cached for an hour.
-2. Notes saved in agent memory that match the question are added to the prompt.
+   `information_schema`. Columns are annotated with
+   [value statistics](#column-value-statistics): the values a short text column
+   holds and the date range a date column covers. The schema is reloaded in the
+   background every hour.
+2. The [business glossary](#business-glossary), if you have one, maps the words
+   people use ("revenue", "active customer") to SQL. A small glossary sits in
+   the system prompt; a large one adds the entries matching each question.
+   Notes saved in agent memory that match the question are added too.
 3. Claude writes a query and calls the `run_sql` tool.
 4. `run_sql` rejects anything that is not one read-only statement (`SELECT`,
    `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` without `ANALYZE`; no `INTO OUTFILE`).
@@ -67,17 +73,17 @@ export STARROCKS_DATABASES=analytics,marts
 Ask one question from the terminal:
 
 ```bash
-python -m vanna.examples.starrocks_agent "Top 10 customers by revenue last month"
+python -m starquery.examples.starrocks_agent "Top 10 customers by revenue last month"
 ```
 
 Or serve it on `127.0.0.1:8000`:
 
 ```bash
-vanna --example starrocks_agent
+starquery --example starrocks_agent
 ```
 
-`vanna --example mock_quickstart` starts an offline agent that needs no keys or
-database. `vanna --list-examples` lists both. Other options are `--host`,
+`starquery --example mock_quickstart` starts an offline agent that needs no keys or
+database. `starquery --list-examples` lists both. Other options are `--host`,
 `--port` and `--config` (a JSON file passed to the server as its config).
 
 ### Example agent settings
@@ -96,8 +102,10 @@ database. `vanna --list-examples` lists both. Other options are `--host`,
 | `STARROCKS_CATALOG` | internal | External catalog, set with `SET CATALOG` |
 | `STARROCKS_QUERY_TIMEOUT` | `60` | Seconds |
 | `STARROCKS_MAX_ROWS` | `10000` | Rows returned per query |
+| `STARROCKS_VALUE_STATS` | on | `0` turns off [column value statistics](#column-value-statistics) |
+| `STARQUERY_GLOSSARY` | unset | Comma-separated YAML files or directories for the [business glossary](#business-glossary) |
 | `STARROCKS_MEMORY_DATABASE` | unset | Turns on [StarRocks memory](#agent-memory-in-starrocks); unset keeps memory in process |
-| `STARROCKS_MEMORY_TABLE` | `vanna_agent_memory` | |
+| `STARROCKS_MEMORY_TABLE` | `starquery_agent_memory` | |
 | `STARROCKS_MEMORY_USER`, `STARROCKS_MEMORY_PASSWORD` | the `STARROCKS_USER` values | User that may write the memory table |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | Embeddings for memory; for Bifrost use `http://bifrost.internal.ushur.dev/openai` |
 | `EMBEDDING_MODEL` | `text-embedding-3-small` | |
@@ -109,19 +117,19 @@ before exposing the server beyond localhost; see
 ## Building your own agent
 
 ```python
-from vanna import Agent, AgentConfig
-from vanna.core.registry import ToolRegistry
-from vanna.integrations.anthropic import AnthropicLlmService
-from vanna.integrations.local import LocalFileSystem
-from vanna.integrations.local.agent_memory import DemoAgentMemory
-from vanna.integrations.starrocks import (
+from starquery import Agent, AgentConfig
+from starquery.core.registry import ToolRegistry
+from starquery.integrations.anthropic import AnthropicLlmService
+from starquery.integrations.local import LocalFileSystem
+from starquery.integrations.local.agent_memory import DemoAgentMemory
+from starquery.integrations.starrocks import (
     StarRocksRunner,
     StarRocksSchemaLoader,
     StarRocksSystemPromptBuilder,
 )
-from vanna.servers.fastapi import VannaFastAPIServer
-from vanna.tools import RunSqlTool
-from vanna.tools.agent_memory import (
+from starquery.servers.fastapi import StarQueryFastAPIServer
+from starquery.tools import RunSqlTool
+from starquery.tools.agent_memory import (
     SaveQuestionToolArgsTool,
     SearchSavedCorrectToolUsesTool,
 )
@@ -137,7 +145,7 @@ runner = StarRocksRunner(
 
 tools = ToolRegistry()
 tools.register_local_tool(
-    RunSqlTool(sql_runner=runner, file_system=LocalFileSystem("/tmp/vanna")),
+    RunSqlTool(sql_runner=runner, file_system=LocalFileSystem("/tmp/starquery")),
     access_groups=["analyst"],
 )
 # Let the model reuse and save question -> SQL pairs that worked.
@@ -156,13 +164,135 @@ agent = Agent(
     config=AgentConfig(),
 )
 
-VannaFastAPIServer(agent).run(host="127.0.0.1", port=8000)
+StarQueryFastAPIServer(agent).run(host="127.0.0.1", port=8000)
 ```
 
 `StarRocksSchemaLoader` also takes `catalog=`, `tables=` (an allow-list of
 `table` or `database.table` names) and `max_columns=` (default 3000, to bound
 the prompt size), and `StarRocksRunner` takes `session_variables=` for extra
 StarRocks session settings.
+
+### Column value statistics
+
+Models get `WHERE` clauses wrong most often on values: `'active'` instead of
+`'ACTIVE'`, or a date filter outside the period the table covers. So the schema
+prompt annotates columns with what they actually hold:
+
+```
+shop.orders
+  id bigint(20) [PRI]
+  status varchar(32)  (values: 'PAID', 'SHIPPED', 'REFUNDED')
+  created_at datetime  (range: 2024-01-02 03:04:05 .. 2026-12-07 23:00:00)
+```
+
+- **Text columns** (`CHAR`, `VARCHAR`, `STRING`): the distinct values found in
+  the first 10,000 rows, listed only when there are at most 12 short ones.
+  Values outside the sample may exist, and the prompt says so.
+- **`DATE` and `DATETIME` columns:** `MIN .. MAX` over the whole table.
+- **Cost is bounded:** at most two queries per table, each limited to 10
+  seconds by a StarRocks `query_timeout` hint. Collection stops after 30
+  seconds in total or 100 tables. A query that fails or times out only loses
+  that table's notes. Views are never queried.
+- **Privacy:** sampled values are sent to the LLM in every prompt. Columns whose
+  names look personal (`*name*`, `*email*`, `*phone*`, `*address*`, `*birth*`,
+  `*ssn*` and similar; see `DEFAULT_STATS_EXCLUDE`) are never sampled. Patterns
+  match the column name or `database.table.column`, ignoring case. Your own
+  `stats_exclude=[...]` replaces the defaults, so add to them with
+  `stats_exclude=[*DEFAULT_STATS_EXCLUDE, "crm.*"]` (both importable from
+  `starquery.integrations.starrocks`). Or turn the feature off with
+  `value_stats=False`.
+
+The other settings are `stats_sample_rows`, `stats_max_values`,
+`stats_query_timeout`, `stats_time_budget` and `stats_max_tables`. The `run_sql`
+runner's user needs SELECT on the described tables anyway, so no extra
+privileges are required.
+
+### Business glossary
+
+Column names rarely match the words people use. Someone asks for "revenue" or
+"active customers"; the table has `net_amount_cents` and no `is_active` column.
+The glossary is where your team writes down what those words mean, once, in a
+YAML file kept in git:
+
+```yaml
+instructions: |
+  Fiscal years start on April 1. Amounts are stored in USD cents.
+
+terms:
+  - term: net revenue
+    synonyms: [revenue, net sales]
+    definition: GMV minus refunds and discounts, excluding tax.
+    kind: metric            # metric (aggregate), dimension (per row) or filter (WHERE)
+    sql: SUM(shop.orders.net_amount_cents) / 100.0
+    tables: [shop.orders]   # every table the SQL reads; used to check it
+
+joins:
+  - condition: shop.orders.customer_id = crm.customers.id
+    note: many orders per customer; aggregate before joining
+
+examples:                   # trusted question -> SQL pairs
+  - question: Net revenue by month this fiscal year
+    sql: SELECT ...
+```
+
+[`docs/glossary.example.yaml`](docs/glossary.example.yaml) is a complete sample.
+A term may be a definition only, with no `sql`. Term names and synonyms must be
+unique across the whole glossary, ignoring case.
+
+How the model sees it:
+
+- **A small glossary** (up to 12,000 characters rendered) goes into the system
+  prompt whole, marked as authoritative. It is the same on every turn, so it
+  stays in Claude's prompt cache.
+- **A larger one** keeps only its house rules and join paths in the system
+  prompt. The terms and examples that match each question are appended to that
+  question: by whole word (plurals included) on the term and its synonyms, and,
+  when an embedder is given, by meaning (cosine similarity ≥ 0.35, at most 8
+  terms and 3 examples). The same question always gets the same entries, so
+  earlier turns keep their cache.
+- **Undefined terms:** the SQL rules tell the model to use glossary definitions
+  whenever a term appears, and, if a term is neither in the glossary nor obvious
+  from the schema and the readings would give materially different answers, to
+  ask one short clarifying question instead of guessing. Otherwise it states its
+  assumption.
+
+```python
+from starquery.core.enhancer import DefaultLlmContextEnhancer
+from starquery.glossary import Glossary, GlossaryContextEnhancer
+
+glossary = Glossary.load(["glossary/"])        # files or directories of *.yaml
+
+agent = Agent(
+    ...,
+    system_prompt_builder=StarRocksSystemPromptBuilder(
+        schema_loader=loader, glossary=glossary
+    ),
+    llm_context_enhancer=GlossaryContextEnhancer(
+        glossary,
+        inner=DefaultLlmContextEnhancer(memory),   # keeps memory notes working
+        embedder=memory.embedder,                  # optional; lexical match without it
+    ),
+)
+```
+
+The example agent does this when `STARQUERY_GLOSSARY` names one or more
+comma-separated files or directories.
+
+Check a glossary before merging it:
+
+```bash
+python -m starquery.glossary check glossary/
+```
+
+Offline, this checks the YAML, that examples are single read-only statements,
+that terms with `sql` list their `tables`, and that joins name two
+`database.table.column` references. When `STARROCKS_HOST` is set (or with
+`--database`), it also confirms every referenced table and join column exists
+and runs `EXPLAIN` on every term's SQL and every example, using the
+`STARROCKS_*` settings. It exits 1 on any problem, so it can gate CI.
+
+The glossary is for definitions the team agrees on and reviews. Agent memory,
+below, is for what the model learns at run time.
 
 ### Agent memory in StarRocks
 
@@ -175,15 +305,15 @@ embedding column and ranks rows with `cosine_similarity`. That is an exact scan,
 with no vector index or experimental FE setting needed.
 
 ```python
-from vanna.integrations.openai import OpenAIEmbedder
-from vanna.integrations.starrocks import StarRocksAgentMemory, StarRocksRunner
+from starquery.integrations.openai import OpenAIEmbedder
+from starquery.integrations.starrocks import StarRocksAgentMemory, StarRocksRunner
 
 memory = StarRocksAgentMemory(
     StarRocksRunner(host="starrocks-fe.example.internal",
-                    user="vanna_memory_writer", password="..."),
+                    user="starquery_memory_writer", password="..."),
     OpenAIEmbedder(base_url="http://bifrost.internal.ushur.dev/openai"),
-    database="vanna_ops",               # must exist
-    table="vanna_agent_memory",         # created on first use
+    database="starquery_ops",               # must exist
+    table="starquery_agent_memory",         # created on first use
 )
 ```
 
@@ -197,11 +327,14 @@ memory = StarRocksAgentMemory(
   old model simply stop matching.
 - Every question costs one embedding call and one small StarRocks query, to find
   matching notes.
+- Notes match at cosine similarity 0.35 or more, not the interface's usual 0.7:
+  OpenAI embeddings of a question and a relevant note typically score 0.3–0.6.
+  Tune it with `DefaultLlmContextEnhancer(memory, similarity_threshold=...)`.
 
 ### Users and access
 
 `user_resolver` turns each HTTP request into a `User`. Subclass
-`vanna.core.user.UserResolver` and validate your own token or session in
+`starquery.core.user.UserResolver` and validate your own token or session in
 `resolve_user`; the request's headers, cookies and query parameters are on its
 `RequestContext`. A tool registered with `access_groups` is only offered to
 users whose `group_memberships` include one of those groups; a tool registered
@@ -219,9 +352,9 @@ or the default `claude-opus-5-5`.
 
 | Method | Path | Returns |
 |---|---|---|
-| POST | `/api/vanna/v2/chat_sse` | Server-sent events: one `data: <chunk>` per UI component, then `data: [DONE]` |
-| WS | `/api/vanna/v2/chat_websocket` | The same chunks over a WebSocket |
-| POST | `/api/vanna/v2/chat_poll` | `{"chunks": [...], "conversation_id", "request_id", "total_chunks"}` |
+| POST | `/api/starquery/v2/chat_sse` | Server-sent events: one `data: <chunk>` per UI component, then `data: [DONE]` |
+| WS | `/api/starquery/v2/chat_websocket` | The same chunks over a WebSocket |
+| POST | `/api/starquery/v2/chat_poll` | `{"chunks": [...], "conversation_id", "request_id", "total_chunks"}` |
 | GET | `/health` | Liveness |
 
 Request body: `{"message": "...", "conversation_id": "optional", "metadata": {}}`.
@@ -230,8 +363,8 @@ when there is one), `conversation_id`, `request_id` and `timestamp`.
 
 CORS is off unless you pass
 `config={"cors": {"enabled": True, "allow_origins": [...]}}` to
-`VannaFastAPIServer`. `VannaFastAPIServer.run()` binds `0.0.0.0:8000` unless
-you pass `host`/`port`; the `vanna` CLI binds `127.0.0.1`.
+`StarQueryFastAPIServer`. `StarQueryFastAPIServer.run()` binds `0.0.0.0:8000` unless
+you pass `host`/`port`; the `starquery` CLI binds `127.0.0.1`.
 
 ## Running it
 
@@ -240,7 +373,7 @@ you pass `host`/`port`; the `vanna` CLI binds `127.0.0.1`.
 Conversation history lives in process memory by default, so it is lost on
 restart and not shared between replicas. Pass
 `conversation_store=FileSystemConversationStore("conversations")` (from
-`vanna.integrations.local`) or your own `ConversationStore` to keep it.
+`starquery.integrations.local`) or your own `ConversationStore` to keep it.
 
 ### Files on disk
 
@@ -252,6 +385,11 @@ scratch volume and clean it up.
 ## Differences from upstream 2.0.2
 
 If you are porting code written against upstream:
+
+- **Renamed:** the package is `starquery` (`from vanna...` becomes
+  `from starquery...`), the CLI is `starquery`, `VannaFastAPIServer` is
+  `StarQueryFastAPIServer`, and the chat endpoints moved from `/api/vanna/v2/`
+  to `/api/starquery/v2/`.
 
 - **Removed:** the legacy 0.x API (`vanna.legacy`), the `<vanna-chat>` web
   component and other bundled UI, the Flask server, premium integrations, and
@@ -265,6 +403,10 @@ If you are porting code written against upstream:
   `temperature`, and takes new `effort`, `max_tokens`, `refusal_fallback` and
   `prompt_caching` arguments; see [Claude settings](#claude-settings).
 - **The FastAPI server** has no `/` page and no CORS unless configured.
+- **Added:** the [business glossary](#business-glossary)
+  (`starquery.glossary`) and [column value statistics](#column-value-statistics).
+- **`DefaultLlmContextEnhancer`** takes `limit=` and `similarity_threshold=`
+  for the memory notes it adds to the prompt.
 - **Examples:** only `mock_quickstart` and `starrocks_agent` remain.
 - **The SQLite and MySQL runners** no longer block the event loop.
 

@@ -15,10 +15,10 @@ pytest.importorskip("anthropic")
 
 from anthropic.types.beta import BetaMessage  # noqa: E402
 
-from vanna.core.llm import LlmMessage, LlmRequest  # noqa: E402
-from vanna.core.user import User  # noqa: E402
-from vanna.integrations.anthropic import AnthropicLlmService  # noqa: E402
-from vanna.integrations.anthropic.llm import CONTENT_METADATA_KEY  # noqa: E402
+from starquery.core.llm import LlmMessage, LlmRequest  # noqa: E402
+from starquery.core.user import User  # noqa: E402
+from starquery.integrations.anthropic import AnthropicLlmService  # noqa: E402
+from starquery.integrations.anthropic.llm import CONTENT_METADATA_KEY  # noqa: E402
 
 
 def make_message(
@@ -221,14 +221,14 @@ class TestResponseParsing:
 class TestAgentLoop:
     async def test_thinking_blocks_survive_the_tool_loop(self, tmp_path):
         """The agent must hand the model's thinking block back on the next call."""
-        from vanna import Agent, AgentConfig
-        from vanna.core.registry import ToolRegistry
-        from vanna.core.user.request_context import RequestContext
-        from vanna.core.user.resolver import UserResolver
-        from vanna.integrations.local import LocalFileSystem
-        from vanna.integrations.local.agent_memory import DemoAgentMemory
-        from vanna.integrations.sqlite import SqliteRunner
-        from vanna.tools import RunSqlTool
+        from starquery import Agent, AgentConfig
+        from starquery.core.registry import ToolRegistry
+        from starquery.core.user.request_context import RequestContext
+        from starquery.core.user.resolver import UserResolver
+        from starquery.integrations.local import LocalFileSystem
+        from starquery.integrations.local.agent_memory import DemoAgentMemory
+        from starquery.integrations.sqlite import SqliteRunner
+        from starquery.tools import RunSqlTool
 
         db = tmp_path / "t.db"
         conn = sqlite3.connect(db)

@@ -3,13 +3,13 @@ requires = ["flit_core >=3.2,<4"]
 build-backend = "flit_core.buildapi"
 
 [project]
-name = "vanna"
+name = "starquery"
 version = "2.0.2"
 authors = [
   { name="Zain Hoda", email="zain@vanna.ai" },
 ]
 
-description = "Natural language to SQL for StarRocks analytics (maintained fork of Vanna 2.0)"
+description = "StarQuery: natural language to SQL for StarRocks analytics (a fork of Vanna 2.0)"
 readme = "README.md"
 requires-python = ">=3.10"
 classifiers = [
@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [project.scripts]
-vanna = "vanna.servers.cli.server_runner:main"
+starquery = "starquery.servers.cli.server_runner:main"
 
 [project.urls]
 "Homepage" = "https://github.com/navneetlal/vanna"
@@ -45,13 +45,13 @@ starrocks = ["PyMySQL>=1.1"]
 anthropic = ["anthropic>=0.70"]
 openai = ["openai>=1.50"]
 chromadb = ["chromadb>=1.1.0"]
-all = ["vanna[fastapi,starrocks,anthropic,openai,chromadb]"]
+all = ["starquery[fastapi,starrocks,anthropic,openai,chromadb]"]
 test = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-mock>=3.12", "pytest-cov>=5.0", "httpx>=0.28"]
-dev = ["vanna[test]", "mypy", "ruff", "pandas-stubs", "types-PyYAML", "types-PyMySQL", "python-dotenv"]
+dev = ["starquery[test]", "mypy", "ruff", "pandas-stubs", "types-PyYAML", "types-PyMySQL", "python-dotenv"]
 
 [tool.flit.module]
-name = "vanna"
-path = "src/vanna"
+name = "starquery"
+path = "src/starquery"
 
 [tool.flit.sdist]
 exclude = [
