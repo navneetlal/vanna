@@ -6,7 +6,12 @@ with tool execution, conversation management, and user scoping.
 """
 
 # Version information
-__version__ = "0.1.0"
+try:
+    from importlib.metadata import PackageNotFoundError, version
+
+    __version__ = version("vanna")
+except PackageNotFoundError:  # pragma: no cover - running from a source tree
+    __version__ = "0.0.0+unknown"
 
 # Import core framework components
 from .core import (
@@ -154,13 +159,6 @@ __all__ = [
     # Basic implementations
     "MemoryConversationStore",
     "MockLlmService",
-    # Server components
-    "VannaFlaskServer",
-    "VannaFastAPIServer",
-    "ChatHandler",
-    "ChatRequest",
-    "ChatStreamChunk",
-    "ExampleAgentLoader",
     # Exceptions
     "AgentError",
     "ToolExecutionError",

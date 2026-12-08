@@ -11,23 +11,23 @@ authors = [
 
 description = "Generate SQL queries from natural language"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "pydantic>=2.0.0",
-    "click>=8.0.0",
-    "pandas",
-    "httpx>=0.28.0",
-    "PyYAML",
-    "plotly",
-    "tabulate",
-    "sqlparse",
-    "sqlalchemy",
-    "requests",
+    "pydantic>=2.5,<3",
+    "click>=8.1",
+    "pandas>=2.0",
+    "PyYAML>=6.0",
+    "plotly>=5.20",
+    "sqlparse>=0.5",
 ]
 
 [project.scripts]
@@ -38,47 +38,15 @@ vanna = "vanna.servers.cli.server_runner:main"
 "Bug Tracker" = "https://github.com/vanna-ai/vanna/issues"
 
 [project.optional-dependencies]
-flask = ["flask>=2.0.0", "flask-cors>=4.0.0"]
-fastapi = ["fastapi>=0.68.0", "uvicorn>=0.15.0"]
-servers = ["vanna[flask,fastapi]"]
-
-postgres = ["psycopg2-binary", "db-dtypes"]
-mysql = ["PyMySQL"]
-clickhouse = ["clickhouse_connect"]
-bigquery = ["google-cloud-bigquery"]
-snowflake = ["snowflake-connector-python"]
-duckdb = ["duckdb"]
-google = ["google-generativeai", "google-cloud-aiplatform"]
-all = ["psycopg2-binary", "db-dtypes", "PyMySQL", "google-cloud-bigquery", "snowflake-connector-python", "duckdb", "openai", "qianfan", "mistralai>=1.0.0", "chromadb>=1.1.0", "anthropic", "zhipuai", "marqo", "google-generativeai", "google-cloud-aiplatform", "qdrant-client>=1.0.0", "fastembed", "ollama", "httpx", "opensearch-py", "opensearch-dsl", "transformers", "pinecone", "pymilvus[model]","weaviate-client", "azure-search-documents", "azure-identity", "azure-common", "faiss-cpu", "boto", "boto3", "botocore", "langchain_core", "langchain_postgres", "langchain-community", "langchain-huggingface", "xinference-client"]
-test = ["pytest>=7.0.0", "pytest-asyncio>=0.21.0", "pytest-mock>=3.10.0", "pytest-cov>=4.0.0", "tox>=4.0.0"]
-dev = ["pytest>=7.0.0", "pytest-asyncio>=0.21.0", "pytest-mock>=3.10.0", "pytest-cov>=4.0.0", "tox>=4.0.0", "mypy", "ruff", "pandas-stubs", "plotly-stubs", "types-PyYAML", "types-requests", "types-tabulate"]
+fastapi = ["fastapi>=0.110", "uvicorn>=0.29"]
+mysql = ["PyMySQL>=1.1"]
+starrocks = ["PyMySQL>=1.1"]
+anthropic = ["anthropic>=0.70"]
+openai = ["openai>=1.50"]
 chromadb = ["chromadb>=1.1.0"]
-openai = ["openai"]
-azureopenai = ["openai", "azure-identity"]
-qianfan = ["qianfan"]
-mistralai = ["mistralai>=1.0.0"]
-anthropic = ["anthropic"]
-gemini = ["google-genai"]
-marqo = ["marqo"]
-zhipuai = ["zhipuai"]
-ollama = ["ollama", "httpx"]
-qdrant = ["qdrant-client>=1.0.0", "fastembed"]
-vllm = ["vllm"]
-pinecone = ["pinecone", "fastembed"]
-opensearch = ["opensearch-py", "opensearch-dsl", "langchain-community", "langchain-huggingface"]
-hf = ["transformers"]
-milvus = ["pymilvus[model]"]
-bedrock = ["boto3", "botocore"]
-weaviate = ["weaviate-client"]
-azuresearch = ["azure-search-documents", "azure-identity", "azure-common", "fastembed"]
-pgvector = ["langchain-postgres>=0.0.12"]
-faiss-cpu = ["faiss-cpu"]
-faiss-gpu = ["faiss-gpu"]
-xinference-client = ["xinference-client"]
-oracle = ["oracledb", "chromadb<1.0.0"]
-hive = ["pyhive", "thrift"]
-presto = ["pyhive", "thrift"]
-mssql = ["pyodbc"]
+all = ["vanna[fastapi,starrocks,anthropic,openai,chromadb]"]
+test = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-mock>=3.12", "pytest-cov>=5.0", "httpx>=0.28"]
+dev = ["vanna[test]", "mypy", "ruff", "pandas-stubs", "types-PyYAML", "types-PyMySQL", "python-dotenv"]
 
 [tool.flit.module]
 name = "vanna"
@@ -86,11 +54,9 @@ path = "src/vanna"
 
 [tool.flit.sdist]
 exclude = [
-    "frontends/",
     "tests/",
-    "notebooks/",
+    "papers/",
     ".github/",
-    "tox.ini",
 ]
 
 [tool.pytest.ini_options]
@@ -103,13 +69,9 @@ markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
     "anthropic: marks tests requiring Anthropic API key",
     "openai: marks tests requiring OpenAI API key",
-    "azureopenai: marks tests requiring Azure OpenAI API key",
-    "gemini: marks tests requiring Gemini API key",
-    "ollama: marks tests requiring local Ollama instance",
-    "legacy: marks tests for legacy adapter",
+    "chromadb: marks tests requiring ChromaDB",
     "slow: marks tests as slow running",
-    "postgres: marks tests requiring PostgreSQL",
-    "mysql: marks tests requiring MySQL",
+    "starrocks: marks tests requiring a live StarRocks instance (STARROCKS_HOST)",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",
@@ -117,7 +79,7 @@ filterwarnings = [
 
 [tool.ruff]
 # Set the target Python version
-target-version = "py311"
+target-version = "py310"
 
 # Set line length to 88 (Black's default)
 line-length = 88

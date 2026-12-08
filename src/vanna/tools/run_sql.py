@@ -10,9 +10,16 @@ from vanna.components import (
     ComponentType,
     SimpleTextComponent,
 )
-from vanna.capabilities.sql_runner import SqlRunner, RunSqlToolArgs
+from vanna.capabilities.sql_runner import (
+    RunSqlToolArgs,
+    SqlNotAllowedError,
+    SqlRunner,
+    check_read_only,
+)
 from vanna.capabilities.file_system import FileSystem
 from vanna.integrations.local import LocalFileSystem
+
+_RESULT_SET_KEYWORDS = {"SELECT", "WITH", "SHOW", "DESC", "DESCRIBE", "EXPLAIN"}
 
 
 class RunSqlTool(Tool[RunSqlToolArgs]):
@@ -24,6 +31,7 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
         file_system: Optional[FileSystem] = None,
         custom_tool_name: Optional[str] = None,
         custom_tool_description: Optional[str] = None,
+        read_only: bool = True,
     ):
         """Initialize the tool with a SqlRunner implementation.
 
@@ -32,11 +40,15 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
             file_system: FileSystem implementation for saving results (defaults to LocalFileSystem)
             custom_tool_name: Optional custom name for the tool (overrides default "run_sql")
             custom_tool_description: Optional custom description for the tool (overrides default description)
+            read_only: Reject anything but a single SELECT/WITH/SHOW/DESCRIBE/EXPLAIN
+                statement before it reaches the database (default True). Keep the
+                database user read-only as well; this check is defence in depth.
         """
         self.sql_runner = sql_runner
         self.file_system = file_system or LocalFileSystem()
         self._custom_name = custom_tool_name
         self._custom_description = custom_tool_description
+        self.read_only = read_only
 
     @property
     def name(self) -> str:
@@ -55,21 +67,41 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
 
     async def execute(self, context: ToolContext, args: RunSqlToolArgs) -> ToolResult:
         """Execute a SQL query using the injected SqlRunner."""
+        if self.read_only:
+            try:
+                check_read_only(args.sql)
+            except SqlNotAllowedError as e:
+                return self._error_result(
+                    f"Query rejected: {e}", error_type="sql_not_allowed"
+                )
+
         try:
             # Use the injected SqlRunner to execute the query
             df = await self.sql_runner.run_sql(args, context)
 
-            # Determine query type
-            query_type = args.sql.strip().upper().split()[0]
+            first_word = args.sql.strip().split(None, 1)
+            query_type = first_word[0].upper().lstrip("(") if first_word else ""
 
-            if query_type == "SELECT":
-                # Handle SELECT queries with results
+            # A result set has columns (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN,
+            # ...); a write returns at most a ``rows_affected`` count.
+            columns_list = [str(c) for c in df.columns]
+            returns_rows = (
+                bool(columns_list) and columns_list != ["rows_affected"]
+            ) or (
+                # Some runners return a bare DataFrame() for an empty result set
+                not columns_list and query_type in _RESULT_SET_KEYWORDS
+            )
+
+            if returns_rows:
+                # Handle queries that return a result set
                 if df.empty:
                     result = "Query executed successfully. No rows returned."
+                    if columns_list:
+                        result += f" Columns: {', '.join(columns_list)}"
                     ui_component = UiComponent(
                         rich_component=DataFrameComponent(
                             rows=[],
-                            columns=[],
+                            columns=columns_list,
                             title="Query Results",
                             description="No rows returned",
                         ),
@@ -77,7 +109,7 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
                     )
                     metadata = {
                         "row_count": 0,
-                        "columns": [],
+                        "columns": columns_list,
                         "query_type": query_type,
                         "results": [],
                     }
@@ -105,6 +137,14 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
 
                     result = f"{results_preview}\n\nResults saved to file: {filename}\n\n**IMPORTANT: FOR VISUALIZE_DATA USE FILENAME: {filename}**"
 
+                    row_cap_hit = bool(df.attrs.get("truncated"))
+                    if row_cap_hit:
+                        result = (
+                            f"NOTE: the result was cut off at {row_count} rows (row cap). "
+                            "Totals computed from these rows are incomplete; aggregate "
+                            "or filter in SQL instead.\n\n" + result
+                        )
+
                     # Create DataFrame component for UI
                     dataframe_component = DataFrameComponent.from_records(
                         records=cast(List[Dict[str, Any]], results_data),
@@ -123,11 +163,15 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
                         "query_type": query_type,
                         "results": results_data,
                         "output_file": filename,
+                        "truncated": row_cap_hit,
                     }
             else:
-                # For non-SELECT queries (INSERT, UPDATE, DELETE, etc.)
-                # The SqlRunner should return a DataFrame with affected row count
-                rows_affected = len(df) if not df.empty else 0
+                # Writes (only reachable with read_only=False). Runners report
+                # the count as a single-row DataFrame with a rows_affected column.
+                if "rows_affected" in df.columns and not df.empty:
+                    rows_affected = int(df["rows_affected"].iloc[0])
+                else:
+                    rows_affected = 0
                 result = (
                     f"Query executed successfully. {rows_affected} row(s) affected."
                 )
@@ -148,18 +192,23 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
             )
 
         except Exception as e:
-            error_message = f"Error executing query: {str(e)}"
-            return ToolResult(
-                success=False,
-                result_for_llm=error_message,
-                ui_component=UiComponent(
-                    rich_component=NotificationComponent(
-                        type=ComponentType.NOTIFICATION,
-                        level="error",
-                        message=error_message,
-                    ),
-                    simple_component=SimpleTextComponent(text=error_message),
-                ),
-                error=str(e),
-                metadata={"error_type": "sql_error"},
+            return self._error_result(
+                f"Error executing query: {str(e)}", error_type="sql_error"
             )
+
+    @staticmethod
+    def _error_result(error_message: str, error_type: str) -> ToolResult:
+        return ToolResult(
+            success=False,
+            result_for_llm=error_message,
+            ui_component=UiComponent(
+                rich_component=NotificationComponent(
+                    type=ComponentType.NOTIFICATION,
+                    level="error",
+                    message=error_message,
+                ),
+                simple_component=SimpleTextComponent(text=error_message),
+            ),
+            error=error_message,
+            metadata={"error_type": error_type},
+        )

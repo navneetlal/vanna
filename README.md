@@ -1,311 +1,187 @@
-# Vanna 2.0: Turn Questions into Data Insights
+# Vanna (StarRocks fork)
 
-**Natural language → SQL → Answers.** Now with enterprise security and user-aware permissions.
+Natural language → SQL → answers, for StarRocks analytics.
 
-[![Python](https://img.shields.io/badge/python-3.8+-blue.svg)](https://python.org)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+This is a maintained fork of [vanna-ai/vanna](https://github.com/vanna-ai/vanna)
+2.0.2, which upstream has archived. It is trimmed to the pieces needed to answer
+analytics questions over StarRocks:
 
-https://github.com/user-attachments/assets/476cd421-d0b0-46af-8b29-0f40c73d6d83
+| Area | Kept |
+|---|---|
+| Databases | StarRocks (MySQL protocol), MySQL, SQLite (tests and local work) |
+| LLMs | Anthropic Claude (default), OpenAI |
+| Agent memory | StarRocks table (embeddings via any OpenAI-compatible API), in-process `DemoAgentMemory`, ChromaDB |
+| Serving | FastAPI: SSE, WebSocket and polling chat endpoints. No bundled UI. |
 
+The legacy 0.x API, the web component, the Flask server and the other database,
+LLM and vector-store integrations were removed.
 
-![Vanna2 Demo](img/architecture.png)
+## How it answers a question
 
----
+1. The system prompt carries StarRocks SQL rules plus the schema of the
+   databases you list (tables, views, columns, types, keys, comments), read from
+   `information_schema` and cached for an hour.
+2. Claude writes a query and calls the `run_sql` tool.
+3. `run_sql` rejects anything that is not one read-only statement (`SELECT`,
+   `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` without `ANALYZE`; no `INTO OUTFILE`),
+   then runs it with a per-query timeout and a row cap. Results reach the model,
+   and a truncated result is labelled as truncated.
+4. Claude reads the result, fixes its query if it errored, and answers.
 
-## What's New in 2.0
+The guard is defence in depth. Connect as a StarRocks user that only has
+`SELECT` on the databases you expose.
 
-🔐 **User-Aware at Every Layer** — Queries automatically filtered per user permissions
+## Install
 
-🎨 **Modern Web Interface** — Beautiful pre-built `<vanna-chat>` component
+Python 3.10–3.13.
 
-⚡ **Streaming Responses** — Real-time tables, charts, and progress updates
-
-🔒 **Enterprise Security** — Row-level security, audit logs, rate limiting
-
-🔄 **Production-Ready** — FastAPI integration, observability, lifecycle hooks
-
-> **Upgrading from 0.x?** See the [Migration Guide](MIGRATION_GUIDE.md) | [What changed?](#migration-notes)
-
----
-
-## Get Started
-
-### Try it with Sample Data
-
-[Quickstart](https://vanna.ai/docs/quick-start)
-
-### Configure
-
-[Configure](https://vanna.ai/docs/configure)
-
-### Web Component
-
-```html
-<!-- Drop into any existing webpage -->
-<script src="https://img.vanna.ai/vanna-components.js"></script>
-<vanna-chat
-  sse-endpoint="https://your-api.com/chat"
-  theme="dark">
-</vanna-chat>
+```bash
+pip install -e ".[starrocks,anthropic,fastapi]"
 ```
 
-Uses your existing cookies/JWTs. Works with React, Vue, or plain HTML.
+Extras: `starrocks` / `mysql` (PyMySQL), `anthropic`, `openai`, `chromadb`,
+`fastapi`, `all`, `test`, `dev`.
 
----
+## Quick start
 
-## What You Get
-
-Ask a question in natural language and get back:
-
-**1. Streaming Progress Updates**
-
-**2. SQL Code Block (By default only shown to "admin" users)**
-
-**3. Interactive Data Table**
-
-**4. Charts** (Plotly visualizations)
-
-**5. Natural Language Summary**
-
-All streamed in real-time to your web component.
-
----
-
-## Why Vanna 2.0?
-
-### ✅ Get Started Instantly
-* Production chat interface
-* Custom agent with your database
-* Embed in any webpage
-
-### ✅ Enterprise-Ready Security
-**User-aware at every layer** — Identity flows through system prompts, tool execution, and SQL filtering
-**Row-level security** — Queries automatically filtered per user permissions
-**Audit logs** — Every query tracked per user for compliance
-**Rate limiting** — Per-user quotas via lifecycle hooks
-
-### ✅ Beautiful Web UI Included
-**Pre-built `<vanna-chat>` component** — No need to build your own chat interface
-**Streaming tables & charts** — Rich components, not just text
-**Responsive & customizable** — Works on mobile, desktop, light/dark themes
-**Framework-agnostic** — React, Vue, plain HTML
-
-### ✅ Works With Your Stack
-**Any LLM:** OpenAI, Anthropic, Ollama, Azure, Google Gemini, AWS Bedrock, Mistral, Others
-**Any Database:** PostgreSQL, MySQL, Snowflake, BigQuery, Redshift, SQLite, Oracle, SQL Server, DuckDB, ClickHouse, Others
-**Your Auth System:** Bring your own — cookies, JWTs, OAuth tokens
-**Your Framework:** FastAPI, Flask
-
-### ✅ Extensible But Opinionated
-**Custom tools** — Extend the `Tool` base class
-**Lifecycle hooks** — Quota checking, logging, content filtering
-**LLM middlewares** — Caching, prompt engineering
-**Observability** — Built-in tracing and metrics
-
----
-
-## Architecture
-
-![Vanna2 Diagram](img/vanna2.svg)
-
----
-
-## How It Works
-
-```mermaid
-sequenceDiagram
-    participant U as 👤 User
-    participant W as 🌐 <vanna-chat>
-    participant S as 🐍 Your Server
-    participant A as 🤖 Agent
-    participant T as 🧰 Tools
-
-    U->>W: "Show Q4 sales"
-    W->>S: POST /api/vanna/v2/chat_sse (with auth)
-    S->>A: User(id=alice, groups=[read_sales])
-    A->>T: Execute SQL tool (user-aware)
-    T->>T: Apply row-level security
-    T->>A: Filtered results
-    A->>W: Stream: Table → Chart → Summary
-    W->>U: Display beautiful UI
+```bash
+export ANTHROPIC_API_KEY=...
+export STARROCKS_HOST=starrocks-fe.example.internal
+export STARROCKS_USER=nl2sql_reader
+export STARROCKS_PASSWORD=...
+export STARROCKS_DATABASES=analytics,marts
 ```
 
-**Key Concepts:**
+Ask one question from the terminal:
 
-1. **User Resolver** — You define how to extract user identity from requests (cookies, JWTs, etc.)
-2. **User-Aware Tools** — Tools automatically check permissions based on user's group memberships
-3. **Streaming Components** — Backend streams structured UI components (tables, charts) to frontend
-4. **Built-in Web UI** — Pre-built `<vanna-chat>` component renders everything beautifully
+```bash
+python -m vanna.examples.starrocks_agent "Top 10 customers by revenue last month"
+```
 
----
+Or serve it on `127.0.0.1:8000`:
 
-## Production Setup with Your Auth
+```bash
+vanna --example starrocks_agent
+```
 
-Here's a complete example integrating Vanna with your existing FastAPI app and authentication:
+See [`src/vanna/examples/starrocks_agent.py`](src/vanna/examples/starrocks_agent.py)
+for every setting it reads (`STARROCKS_CATALOG`, `STARROCKS_QUERY_TIMEOUT`,
+`STARROCKS_MAX_ROWS`, `ANTHROPIC_MODEL`, ...). `vanna --example mock_quickstart`
+starts an offline agent with no keys or database.
+
+## Building your own agent
 
 ```python
-from fastapi import FastAPI
-from vanna import Agent
-from vanna.servers.fastapi.routes import register_chat_routes
-from vanna.servers.base import ChatHandler
-from vanna.core.user import UserResolver, User, RequestContext
-from vanna.integrations.anthropic import AnthropicLlmService
-from vanna.tools import RunSqlTool
-from vanna.integrations.sqlite import SqliteRunner
+from vanna import Agent, AgentConfig
 from vanna.core.registry import ToolRegistry
+from vanna.integrations.anthropic import AnthropicLlmService
+from vanna.integrations.local.agent_memory import DemoAgentMemory
+from vanna.integrations.starrocks import (
+    StarRocksRunner,
+    StarRocksSchemaLoader,
+    StarRocksSystemPromptBuilder,
+)
+from vanna.servers.fastapi import VannaFastAPIServer
+from vanna.tools import RunSqlTool
 
-# Your existing FastAPI app
-app = FastAPI()
-
-# 1. Define your user resolver (using YOUR auth system)
-class MyUserResolver(UserResolver):
-    async def resolve_user(self, request_context: RequestContext) -> User:
-        # Extract from cookies, JWTs, or session
-        token = request_context.get_header('Authorization')
-        user_data = self.decode_jwt(token)  # Your existing logic
-
-        return User(
-            id=user_data['id'],
-            email=user_data['email'],
-            group_memberships=user_data['groups']  # Used for permissions
-        )
-
-# 2. Set up agent with tools
-llm = AnthropicLlmService(model="claude-sonnet-4-5")
-tools = ToolRegistry()
-tools.register(RunSqlTool(sql_runner=SqliteRunner("./data.db")))
-
-agent = Agent(
-    llm_service=llm,
-    tool_registry=tools,
-    user_resolver=MyUserResolver()
+runner = StarRocksRunner(
+    host="starrocks-fe.example.internal",
+    user="nl2sql_reader",
+    password="...",
+    catalog=None,          # or an external catalog name
+    query_timeout=60,      # seconds, enforced by StarRocks
+    max_rows=10_000,       # rows returned to the agent per query
 )
 
-# 3. Add Vanna routes to your app
-chat_handler = ChatHandler(agent)
-register_chat_routes(app, chat_handler)
+tools = ToolRegistry()
+tools.register_local_tool(RunSqlTool(sql_runner=runner), access_groups=["analyst"])
 
-# Now you have:
-# - POST /api/vanna/v2/chat_sse (streaming endpoint)
-# - GET / (optional web UI)
+agent = Agent(
+    llm_service=AnthropicLlmService(),            # claude-opus-5-5 by default
+    tool_registry=tools,
+    user_resolver=MyJwtUserResolver(),            # your auth; see below
+    agent_memory=DemoAgentMemory(),               # or StarRocksAgentMemory, below
+    system_prompt_builder=StarRocksSystemPromptBuilder(
+        schema_loader=StarRocksSchemaLoader(runner, databases=["analytics"]),
+        extra_instructions="Revenue means SUM(net_amount) in analytics.orders.",
+    ),
+    config=AgentConfig(),
+)
+
+VannaFastAPIServer(agent).run(host="127.0.0.1", port=8000)
 ```
 
-**Then in your frontend:**
-```html
-<vanna-chat sse-endpoint="/api/vanna/v2/chat_sse"></vanna-chat>
-```
+### Agent memory in StarRocks
 
-See [Full Documentation](https://vanna.ai/docs) for custom tools, lifecycle hooks, and advanced configuration
-
----
-
-## Custom Tools
-
-Extend Vanna with custom tools for your specific use case:
+Memory holds question → SQL pairs that worked (the model saves and searches
+them through the `save_question_tool_args` and `search_saved_correct_tool_uses`
+tools) and free-text notes such as metric definitions, which are added to the
+system prompt when relevant. `StarRocksAgentMemory` keeps it in a Primary Key
+table with an `ARRAY<FLOAT>` embedding column and ranks by
+`cosine_similarity`. That's an exact scan, with no vector index or
+experimental FE setting needed.
 
 ```python
-from vanna.core.tool import Tool, ToolContext, ToolResult
-from pydantic import BaseModel, Field
-from typing import Type
+from vanna.integrations.openai import OpenAIEmbedder
+from vanna.integrations.starrocks import StarRocksAgentMemory, StarRocksRunner
 
-class EmailArgs(BaseModel):
-    recipient: str = Field(description="Email recipient")
-    subject: str = Field(description="Email subject")
-
-class EmailTool(Tool[EmailArgs]):
-    @property
-    def name(self) -> str:
-        return "send_email"
-
-    @property
-    def access_groups(self) -> list[str]:
-        return ["send_email"]  # Permission check
-
-    def get_args_schema(self) -> Type[EmailArgs]:
-        return EmailArgs
-
-    async def execute(self, context: ToolContext, args: EmailArgs) -> ToolResult:
-        user = context.user  # Automatically injected
-
-        # Your business logic
-        await self.email_service.send(
-            from_email=user.email,
-            to=args.recipient,
-            subject=args.subject
-        )
-
-        return ToolResult(success=True, result_for_llm=f"Email sent to {args.recipient}")
-
-# Register your tool
-tools.register(EmailTool())
+memory = StarRocksAgentMemory(
+    StarRocksRunner(host="starrocks-fe.example.internal",
+                    user="vanna_memory_writer", password="..."),
+    OpenAIEmbedder(base_url="http://bifrost.internal.ushur.dev/openai"),
+    database="vanna_ops",               # must exist
+    table="vanna_agent_memory",         # created on first use
+)
 ```
 
----
+Use a different StarRocks user from the `run_sql` runner. It needs SELECT,
+INSERT and DELETE on the memory table (and CREATE TABLE on its database for the
+first run). Leave the memory database out of the schema you describe to the
+model. Each row records its embedding model, so changing `EMBEDDING_MODEL` never
+compares vectors from different models; rows from the old model just stop
+matching. With the example agent, set `STARROCKS_MEMORY_DATABASE` (and
+optionally `STARROCKS_MEMORY_USER`, `OPENAI_BASE_URL`) to turn this on. It needs
+the `openai` extra.
 
-## Advanced Features
+### Users and access
 
-Vanna 2.0 includes powerful enterprise features for production use:
+`user_resolver` turns each HTTP request into a `User`: subclass
+`vanna.core.user.UserResolver` and validate your own token or session there.
+Tools are only offered to users in their `access_groups`.
 
-**Lifecycle Hooks** — Add quota checking, custom logging, content filtering at key points in the request lifecycle
+### Claude settings
 
-**LLM Middlewares** — Implement caching, prompt engineering, or cost tracking around LLM calls
+`AnthropicLlmService` sends adaptive thinking, an explicit `effort` (default
+`medium`, or `ANTHROPIC_EFFORT`), prompt caching and, on supported models, the
+server-side refusal fallback. Thinking blocks are replayed unchanged across tool
+calls. The model comes from `model=`, `ANTHROPIC_MODEL`, or the default
+`claude-opus-5-5`.
 
-**Conversation Storage** — Persist and retrieve conversation history per user
+## HTTP API
 
-**Observability** — Built-in tracing and metrics integration
+| Method | Path | |
+|---|---|---|
+| POST | `/api/vanna/v2/chat_sse` | Server-sent events stream of UI components |
+| WS | `/api/vanna/v2/chat_websocket` | Same, over a WebSocket |
+| POST | `/api/vanna/v2/chat_poll` | Whole response in one JSON body |
+| GET | `/health` | Liveness |
 
-**Context Enrichers** — Add RAG, memory, or documentation to enhance agent responses
+Request body: `{"message": "...", "conversation_id": "optional"}`. CORS is off
+unless you pass `config={"cors": {"enabled": True, "allow_origins": [...]}}`.
 
-**Agent Configuration** — Control streaming, temperature, max iterations, and more
+## Development
 
----
+```bash
+uv venv && uv pip install -e ".[dev,all]"
+pytest -m "not integration and not anthropic and not openai"
+ruff format src/vanna tests && ruff check src/vanna tests
+mypy --strict src/vanna/tools src/vanna/core src/vanna/capabilities src/vanna/agents src/vanna/utils src/vanna/components
+```
 
-## Use Cases
-
-**Vanna is ideal for:**
-- 📊 Data analytics applications with natural language interfaces
-- 🔐 Multi-tenant SaaS needing user-aware permissions
-- 🎨 Teams wanting a pre-built web component + backend
-- 🏢 Enterprise environments with security/audit requirements
-- 📈 Applications needing rich streaming responses (tables, charts, SQL)
-- 🔄 Integrating with existing authentication systems
-
----
-
-## Community & Support
-
-- 📖 **[Full Documentation](https://vanna.ai/docs)** — Complete guides and API reference
-- 💡 **[GitHub Discussions](https://github.com/vanna-ai/vanna/discussions)** — Feature requests and Q&A
-- 🐛 **[GitHub Issues](https://github.com/vanna-ai/vanna/issues)** — Bug reports
-- 📧 **Enterprise Support** — support@vanna.ai
-
----
-
-## Migration Notes
-
-**Upgrading from Vanna 0.x?**
-
-Vanna 2.0 is a complete rewrite focused on user-aware agents and production deployments. Key changes:
-
-- **New API**: Agent-based instead of `VannaBase` class methods
-- **User-aware**: Every component now knows the user identity
-- **Streaming**: Rich UI components instead of text/dataframes
-- **Web-first**: Built-in `<vanna-chat>` component and server
-
-**Migration path:**
-
-1. **Quick wrap** — Use `LegacyVannaAdapter` to wrap your existing Vanna 0.x instance and get the new web UI immediately
-2. **Gradual migration** — Incrementally move to the new Agent API and tools
-
-See the complete [Migration Guide](MIGRATION_GUIDE.md) for step-by-step instructions.
-
----
+Live tests: `pytest -m starrocks` needs `STARROCKS_HOST` (and
+`STARROCKS_USER` / `STARROCKS_PASSWORD`); `pytest -m anthropic` needs
+`ANTHROPIC_API_KEY`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT License — See [LICENSE](LICENSE) for details.
-
----
-
-**Built with ❤️ by the Vanna team** | [Website](https://vanna.ai) | [Docs](https://vanna.ai/docs) | [Discussions](https://github.com/vanna-ai/vanna/discussions)
+MIT, as upstream. See [LICENSE](LICENSE).

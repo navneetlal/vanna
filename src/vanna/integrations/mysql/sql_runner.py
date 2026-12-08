@@ -1,6 +1,8 @@
 """MySQL implementation of SqlRunner interface."""
 
+import asyncio
 from typing import Optional
+
 import pandas as pd
 
 from vanna.capabilities.sql_runner import SqlRunner, RunSqlToolArgs
@@ -58,35 +60,25 @@ class MySQLRunner(SqlRunner):
         Raises:
             pymysql.Error: If query execution fails
         """
-        # Connect to the database
+        return await asyncio.to_thread(self._run_sql_sync, args.sql)
+
+    def _run_sql_sync(self, sql: str) -> pd.DataFrame:
         conn = self.pymysql.connect(
             host=self.host,
             user=self.user,
             password=self.password,
             database=self.database,
             port=self.port,
-            cursorclass=self.pymysql.cursors.DictCursor,
             **self.kwargs,
         )
 
         try:
-            # Ping to ensure connection is alive
-            conn.ping(reconnect=True)
-
-            cursor = conn.cursor()
-            cursor.execute(args.sql)
-            results = cursor.fetchall()
-
-            # Create a pandas dataframe from the results
-            df = pd.DataFrame(
-                results,
-                columns=[desc[0] for desc in cursor.description]
-                if cursor.description
-                else [],
-            )
-
-            cursor.close()
-            return df
-
+            with conn.cursor() as cursor:
+                cursor.execute(sql)
+                if cursor.description is None:
+                    conn.commit()
+                    return pd.DataFrame({"rows_affected": [cursor.rowcount]})
+                columns = [desc[0] for desc in cursor.description]
+                return pd.DataFrame.from_records(cursor.fetchall(), columns=columns)
         finally:
             conn.close()

@@ -19,6 +19,11 @@ class LlmMessage(BaseModel):
     content: str = Field(description="Message content")
     tool_calls: Optional[List[ToolCall]] = Field(default=None)
     tool_call_id: Optional[str] = Field(default=None)
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Provider-specific data carried with the message, e.g. raw "
+        "content blocks an LLM service must replay verbatim on the next request",
+    )
 
 
 class LlmRequest(BaseModel):

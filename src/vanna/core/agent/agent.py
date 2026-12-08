@@ -7,7 +7,7 @@ between LLM services, tools, and conversation storage.
 
 import traceback
 import uuid
-from typing import TYPE_CHECKING, AsyncGenerator, List, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Dict, List, Optional
 
 from vanna.components import (
     UiComponent,
@@ -664,6 +664,7 @@ class Agent:
                     role="assistant",
                     content=response.content or "",  # Ensure content is not None
                     tool_calls=response.tool_calls,
+                    metadata={"llm": response.metadata} if response.metadata else {},
                 )
                 conversation.add_message(assistant_message)
 
@@ -1031,7 +1032,13 @@ class Agent:
                 if response.content:
                     # Add assistant response to conversation
                     conversation.add_message(
-                        Message(role="assistant", content=response.content)
+                        Message(
+                            role="assistant",
+                            content=response.content,
+                            metadata=(
+                                {"llm": response.metadata} if response.metadata else {}
+                            ),
+                        )
                     )
                     yield UiComponent(
                         rich_component=RichTextComponent(
@@ -1198,6 +1205,7 @@ You can:
                 content=msg.content,
                 tool_calls=msg.tool_calls,
                 tool_call_id=msg.tool_call_id,
+                metadata=dict(msg.metadata.get("llm") or {}),
             )
             messages.append(llm_msg)
 
@@ -1344,6 +1352,8 @@ You can:
 
         accumulated_content = ""
         accumulated_tool_calls = []
+        accumulated_metadata: Dict[str, Any] = {}
+        finish_reason: Optional[str] = None
 
         # Create span for streaming
         stream_span = None
@@ -1361,6 +1371,12 @@ You can:
             if chunk.tool_calls:
                 accumulated_tool_calls.extend(chunk.tool_calls)
 
+            if chunk.metadata:
+                accumulated_metadata.update(chunk.metadata)
+
+            if chunk.finish_reason:
+                finish_reason = chunk.finish_reason
+
         # End streaming span
         if self.observability_provider and stream_span:
             stream_span.set_attribute("content_length", len(accumulated_content))
@@ -1374,6 +1390,8 @@ You can:
         response = LlmResponse(
             content=accumulated_content if accumulated_content else None,
             tool_calls=accumulated_tool_calls if accumulated_tool_calls else None,
+            finish_reason=finish_reason,
+            metadata=accumulated_metadata,
         )
 
         # Apply after_llm_response middlewares with observability

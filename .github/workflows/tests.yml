@@ -1,6 +1,7 @@
-name: Basic Integration Tests
+name: Tests
 
 on:
+  pull_request:
   push:
     branches:
       - main
@@ -8,28 +9,53 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  lint:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v5
-      with:
-        python-version: "3.11"
-    - name: Install pip
-      run: |
-        python -m pip install --upgrade pip
-        pip install tox
-    - name: Run tests
-      env:
-        PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
-        VANNA_API_KEY: ${{ secrets.VANNA_API_KEY }}
-        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-        ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
-        SNOWFLAKE_USERNAME: ${{ secrets.SNOWFLAKE_USERNAME }}
-        SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
-      run: tox
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - name: Install
+        run: uv pip install -e ".[dev,all]"
+      - name: Ruff format
+        run: ruff format --check src/vanna/ tests/
+      - name: Ruff lint
+        run: ruff check src/vanna/ tests/
+      - name: Mypy (strict, core)
+        run: >-
+          mypy --strict
+          src/vanna/tools src/vanna/core src/vanna/capabilities
+          src/vanna/agents src/vanna/utils src/vanna/components
+      - name: Mypy (integrations and server)
+        run: >-
+          mypy
+          src/vanna/servers src/vanna/integrations/anthropic
+          src/vanna/integrations/starrocks src/vanna/integrations/mysql
+          src/vanna/integrations/sqlite
+          src/vanna/integrations/openai/embeddings.py src/vanna/examples
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+      - name: Install
+        run: uv pip install -e ".[test,all]"
+      - name: Unit tests
+        # No secrets are passed: tests that need a live LLM or StarRocks are
+        # excluded here and skip themselves when their credentials are missing.
+        run: pytest -m "not integration and not anthropic and not openai" -q

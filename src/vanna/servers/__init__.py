@@ -1,8 +1,9 @@
 """
 Server implementations for the Vanna Agents framework.
 
-This module provides Flask and FastAPI server factories for serving
-Vanna agents over HTTP with SSE, WebSocket, and polling endpoints.
+This module provides a FastAPI server factory for serving Vanna agents
+over HTTP with SSE, WebSocket, and polling endpoints. There is no bundled
+chat UI: clients consume the JSON/SSE API directly.
 """
 
 from .base import ChatHandler, ChatRequest, ChatStreamChunk
