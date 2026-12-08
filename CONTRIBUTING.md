@@ -60,6 +60,9 @@ STARROCKS_HOST=127.0.0.1 STARROCKS_USER=root pytest -m starrocks
 | `src/starquery/integrations/starrocks/` | Connection pool and runner, schema loader, system prompt, agent memory |
 | `src/starquery/glossary/` | Business glossary: YAML model, prompt rendering, per-question matching, `python -m starquery.glossary check` |
 | `docs/glossary.example.yaml` | Sample glossary; CI checks that it still loads |
+| `src/starquery/core/enhancer/past_queries.py` | Attaches approved queries for similar questions |
+| `src/starquery/core/feedback.py` | Ratings: the only path that saves a query to memory |
+| `src/starquery/core/trace.py` | Per-question trace events (`starquery.trace` logger) |
 | `src/starquery/integrations/openai/embeddings.py` | Embeddings for agent memory (OpenAI or the Bifrost gateway) |
 | `src/starquery/integrations/anthropic/llm.py` | Claude Messages API client |
 | `src/starquery/servers/fastapi/` | HTTP API |

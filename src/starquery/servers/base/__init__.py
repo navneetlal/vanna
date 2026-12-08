@@ -6,11 +6,19 @@ requests and responses.
 """
 
 from .chat_handler import ChatHandler
-from .models import ChatRequest, ChatStreamChunk, ChatResponse
+from .models import (
+    ChatRequest,
+    ChatResponse,
+    ChatStreamChunk,
+    FeedbackRequest,
+    FeedbackResponse,
+)
 
 __all__ = [
     "ChatHandler",
     "ChatRequest",
     "ChatStreamChunk",
     "ChatResponse",
+    "FeedbackRequest",
+    "FeedbackResponse",
 ]

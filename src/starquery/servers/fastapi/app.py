@@ -29,10 +29,15 @@ class StarQueryFastAPIServer:
                   ``{"enabled": true, "allow_origins": [...]}`` is given;
                   there is no wildcard default because user identity is
                   resolved from cookies/headers.
+                - ``feedback``: ``{"approver_groups": [...]}`` limits whose
+                  "up" ratings save queries for reuse; default: everyone's.
         """
         self.agent = agent
         self.config = config or {}
-        self.chat_handler = ChatHandler(agent)
+        self.chat_handler = ChatHandler(
+            agent,
+            approver_groups=self.config.get("feedback", {}).get("approver_groups"),
+        )
 
     def create_app(self) -> FastAPI:
         """Create configured FastAPI app."""

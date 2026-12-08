@@ -41,6 +41,7 @@ from starquery.core.user.resolver import UserResolver
 from starquery.core.user.request_context import RequestContext
 from starquery.core.agent.config import UiFeature
 from starquery.core.audit import AuditLogger
+from starquery.core import trace
 from starquery.capabilities.agent_memory import AgentMemory
 
 import logging
@@ -145,6 +146,7 @@ class Agent:
         message: str,
         *,
         conversation_id: Optional[str] = None,
+        request_id: Optional[str] = None,
     ) -> AsyncGenerator[UiComponent, None]:
         """
         Process a user message and yield UI components with error handling.
@@ -153,6 +155,8 @@ class Agent:
             request_context: Request context for user resolution (includes metadata)
             message: User's message content
             conversation_id: Optional conversation ID; if None, creates new conversation
+            request_id: Optional id for this question, used in tool contexts and
+                the trace; generated when not given
 
         Yields:
             UiComponent instances for UI updates
@@ -160,7 +164,10 @@ class Agent:
         try:
             # Delegate to internal method
             async for component in self._send_message(
-                request_context, message, conversation_id=conversation_id
+                request_context,
+                message,
+                conversation_id=conversation_id,
+                request_id=request_id,
             ):
                 yield component
         except Exception as e:
@@ -234,6 +241,7 @@ class Agent:
         message: str,
         *,
         conversation_id: Optional[str] = None,
+        request_id: Optional[str] = None,
     ) -> AsyncGenerator[UiComponent, None]:
         """
         Internal method to process a user message and yield UI components.
@@ -395,7 +403,13 @@ class Agent:
         if conversation_id is None:
             conversation_id = str(uuid.uuid4())
 
-        request_id = str(uuid.uuid4())
+        request_id = request_id or str(uuid.uuid4())
+        trace.begin_question(
+            conversation_id=conversation_id,
+            request_id=request_id,
+            user_id=user.id,
+            question=message,
+        )
 
         # Update status to working
         yield UiComponent(  # type: ignore
@@ -701,7 +715,7 @@ class Agent:
                         )
 
                 # Collect all tool results first
-                tool_results = []
+                tool_results: List[Dict[str, Any]] = []
                 for i, tool_call in enumerate(response.tool_calls or []):
                     # Add task for this tool execution
                     tool_task = Task(
@@ -994,16 +1008,20 @@ class Agent:
                                 if result.success
                                 else result.error or "Tool execution failed"
                             ),
+                            "success": result.success,
                         }
                     )
 
                 # Add tool responses to conversation
                 # For APIs that need all tool results in one message, this helps
                 for tool_result in tool_results:
+                    # "success" lets feedback find the query that answered a
+                    # question without parsing the result text.
                     tool_response_message = Message(
                         role="tool",
                         content=tool_result["content"],
                         tool_call_id=tool_result["tool_call_id"],
+                        metadata={"success": tool_result["success"]},
                     )
                     conversation.add_message(tool_response_message)
 

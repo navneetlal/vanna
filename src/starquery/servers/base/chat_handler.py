@@ -3,10 +3,17 @@ Framework-agnostic chat handling logic.
 """
 
 import uuid
-from typing import AsyncGenerator, List
+from typing import AsyncGenerator, Iterable, List, Optional
 
 from ...core import Agent
-from .models import ChatRequest, ChatResponse, ChatStreamChunk
+from ...core.feedback import record_feedback
+from .models import (
+    ChatRequest,
+    ChatResponse,
+    ChatStreamChunk,
+    FeedbackRequest,
+    FeedbackResponse,
+)
 
 
 class ChatHandler:
@@ -15,13 +22,37 @@ class ChatHandler:
     def __init__(
         self,
         agent: Agent,
+        *,
+        approver_groups: Optional[Iterable[str]] = None,
     ):
         """Initialize chat handler.
 
         Args:
             agent: The agent to handle chat requests
+            approver_groups: Groups whose "up" ratings save queries for reuse.
+                ``None`` lets every user's rating save.
         """
         self.agent = agent
+        self.approver_groups = (
+            list(approver_groups) if approver_groups is not None else None
+        )
+
+    async def handle_feedback(self, request: FeedbackRequest) -> FeedbackResponse:
+        """Rate the latest answer in a conversation.
+
+        Raises:
+            starquery.core.feedback.ConversationNotFound: unknown conversation.
+        """
+        user = await self.agent.user_resolver.resolve_user(request.request_context)
+        outcome = await record_feedback(
+            self.agent,
+            user,
+            request.conversation_id,
+            request.rating,
+            comment=request.comment,
+            approver_groups=self.approver_groups,
+        )
+        return FeedbackResponse(**outcome.model_dump())
 
     async def handle_stream(
         self, request: ChatRequest
@@ -42,6 +73,7 @@ class ChatHandler:
             request_context=request.request_context,
             message=request.message,
             conversation_id=conversation_id,
+            request_id=request_id,
         ):
             yield ChatStreamChunk.from_component(component, conversation_id, request_id)
 

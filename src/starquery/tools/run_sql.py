@@ -1,10 +1,12 @@
 """Generic SQL query execution tool with dependency injection."""
 
 from typing import Any, Dict, List, Optional, Tuple, Type, cast
+import time
 import uuid
 
 import pandas as pd
 
+from starquery.core import trace
 from starquery.core.tool import Tool, ToolContext, ToolResult
 from starquery.components import (
     UiComponent,
@@ -101,6 +103,27 @@ class RunSqlTool(Tool[RunSqlToolArgs]):
 
     async def execute(self, context: ToolContext, args: RunSqlToolArgs) -> ToolResult:
         """Execute a SQL query using the injected SqlRunner."""
+        started = time.perf_counter()
+        result = await self._execute(context, args)
+        meta = result.metadata or {}
+        trace.emit(
+            "sql",
+            conversation_id=context.conversation_id,
+            request_id=context.request_id,
+            user_id=context.user.id,
+            tool=self.name,
+            sql=args.sql,
+            success=result.success,
+            error=result.error,
+            error_type=meta.get("error_type"),
+            row_count=meta.get("row_count"),
+            rows_shown=meta.get("rows_shown_to_llm"),
+            row_cap_hit=meta.get("truncated"),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        return result
+
+    async def _execute(self, context: ToolContext, args: RunSqlToolArgs) -> ToolResult:
         if self.read_only:
             try:
                 check_read_only(args.sql)

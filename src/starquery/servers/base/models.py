@@ -4,7 +4,7 @@ Request and response models for server endpoints.
 
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,33 @@ class ChatRequest(BaseModel):
     metadata: Dict[str, Any] = Field(
         default_factory=dict, description="Additional metadata"
     )
+
+
+class FeedbackRequest(BaseModel):
+    """A user's rating of the latest answer in a conversation."""
+
+    conversation_id: str = Field(
+        description="Conversation whose latest answer is rated"
+    )
+    rating: Literal["up", "down"] = Field(description="up saves the answer's query")
+    comment: Optional[str] = Field(default=None, description="Optional note")
+    request_context: RequestContext = Field(
+        default_factory=RequestContext,
+        description="Request context for user resolution",
+    )
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict, description="Additional metadata"
+    )
+
+
+class FeedbackResponse(BaseModel):
+    """What happened to a rating."""
+
+    rating: Literal["up", "down"]
+    saved: bool = Field(description="Whether the query was saved for reuse")
+    question: Optional[str] = None
+    sql: Optional[str] = None
+    reason: str
 
 
 class ChatStreamChunk(BaseModel):
