@@ -9,7 +9,7 @@ authors = [
   { name="Zain Hoda", email="zain@vanna.ai" },
 ]
 
-description = "Generate SQL queries from natural language"
+description = "Natural language to SQL for StarRocks analytics (maintained fork of Vanna 2.0)"
 readme = "README.md"
 requires-python = ">=3.10"
 classifiers = [
@@ -34,8 +34,9 @@ dependencies = [
 vanna = "vanna.servers.cli.server_runner:main"
 
 [project.urls]
-"Homepage" = "https://github.com/vanna-ai/vanna"
-"Bug Tracker" = "https://github.com/vanna-ai/vanna/issues"
+"Homepage" = "https://github.com/navneetlal/vanna"
+"Bug Tracker" = "https://github.com/navneetlal/vanna/issues"
+"Upstream" = "https://github.com/vanna-ai/vanna"
 
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.110", "uvicorn>=0.29"]
@@ -55,7 +56,6 @@ path = "src/vanna"
 [tool.flit.sdist]
 exclude = [
     "tests/",
-    "papers/",
     ".github/",
 ]
 

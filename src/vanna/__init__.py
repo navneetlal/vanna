@@ -1,8 +1,9 @@
 """
-Vanna Agents - A modular framework for building LLM agents.
+Vanna (StarRocks fork) - natural language to SQL over StarRocks.
 
-This package provides a flexible framework for creating conversational AI agents
-with tool execution, conversation management, and user scoping.
+An agent framework with tool execution, conversation management and user
+scoping, trimmed to StarRocks/MySQL/SQLite, Anthropic/OpenAI and FastAPI.
+See README.md.
 """
 
 # Version information

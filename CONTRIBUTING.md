@@ -65,6 +65,12 @@ STARROCKS_HOST=127.0.0.1 STARROCKS_USER=root pytest -m starrocks
 Every example module must build its agent without network access;
 `tests/test_examples.py` checks this and that the CLI lists each one.
 
+## Releases
+
+Nothing is published to a package index; the PyPI name `vanna` belongs to
+upstream. Install from a checkout or a git tag. The version lives in
+`pyproject.toml` and `vanna.__version__` reads it from the installed package.
+
 ## Changes to the SQL path
 
 Anything that changes what SQL can reach the database (the guard, `RunSqlTool`,
