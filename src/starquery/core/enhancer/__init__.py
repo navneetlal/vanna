@@ -7,5 +7,10 @@ with additional context before LLM calls (e.g., from memory, RAG, documentation)
 
 from .base import LlmContextEnhancer
 from .default import DefaultLlmContextEnhancer
+from .past_queries import PastQueriesContextEnhancer
 
-__all__ = ["LlmContextEnhancer", "DefaultLlmContextEnhancer"]
+__all__ = [
+    "LlmContextEnhancer",
+    "DefaultLlmContextEnhancer",
+    "PastQueriesContextEnhancer",
+]

@@ -6,6 +6,8 @@ based on the user's initial message.
 """
 
 from typing import TYPE_CHECKING, List, Optional
+
+from .. import trace
 from .base import LlmContextEnhancer
 
 if TYPE_CHECKING:
@@ -97,6 +99,17 @@ class DefaultLlmContextEnhancer(LlmContextEnhancer):
                     similarity_threshold=self.similarity_threshold,
                 )
 
+            trace.emit(
+                "memory_notes",
+                notes=[
+                    {
+                        "id": r.memory.memory_id,
+                        "score": round(r.similarity_score, 3),
+                        "content": r.memory.content[:200],
+                    }
+                    for r in memories
+                ],
+            )
             if not memories:
                 return system_prompt
 

@@ -19,7 +19,9 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Tuple
 
+from starquery.core import trace
 from starquery.core.enhancer import LlmContextEnhancer
+from starquery.core.enhancer.base import append_to_user_messages, user_message_texts
 
 from .models import Glossary, GlossaryExample, GlossaryTerm
 
@@ -308,24 +310,34 @@ class GlossaryContextEnhancer(LlmContextEnhancer):
     async def enhance_user_messages(
         self, messages: List["LlmMessage"], user: "User"
     ) -> List["LlmMessage"]:
+        # Match on the user's own words, not on context inner enhancers add.
+        originals = user_message_texts(messages)
         if self.inner is not None:
             messages = await self.inner.enhance_user_messages(messages, user)
+        latest = max(originals) if originals else None
         if self.in_system_prompt:
+            trace.emit(
+                "glossary",
+                once_key="glossary",
+                mode="system_prompt",
+                terms=len(self.glossary.terms),
+                examples=len(self.glossary.examples),
+            )
             return messages
-        out = []
-        for message in messages:
-            if (
-                message.role == "user"
-                and isinstance(message.content, str)
-                and message.content
-            ):
-                found = await self.matcher.match(message.content)
-                if found:
-                    message = message.model_copy(
-                        update={"content": f"{message.content}\n\n{found.render()}"}
-                    )
-            out.append(message)
-        return out
+        blocks: Dict[int, str] = {}
+        for i, text in originals.items():
+            found = await self.matcher.match(text)
+            if i == latest:
+                trace.emit(
+                    "glossary",
+                    once_key="glossary",
+                    mode="per_question",
+                    terms=[t.term for t in found.terms],
+                    examples=[e.question for e in found.examples],
+                )
+            if found:
+                blocks[i] = found.render()
+        return append_to_user_messages(messages, blocks)
 
 
 # ------------------------------------------------------------------ helpers

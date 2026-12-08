@@ -7,6 +7,7 @@ Uses a throwaway SQLite database; no network or external services needed.
 import sqlite3
 import uuid
 
+import pandas as pd
 import pytest
 
 from starquery.capabilities.sql_runner import SqlNotAllowedError, check_read_only
@@ -42,6 +43,21 @@ def context():
         conversation_id=str(uuid.uuid4()),
         request_id=str(uuid.uuid4()),
         agent_memory=DemoAgentMemory(),
+    )
+
+
+def _frame_tool(tmp_path, df, **kwargs):
+    """A RunSqlTool whose runner returns ``df`` for any query."""
+    from starquery.capabilities.sql_runner import SqlRunner
+
+    class FrameRunner(SqlRunner):
+        async def run_sql(self, args, context):
+            return df.copy()
+
+    return RunSqlTool(
+        sql_runner=FrameRunner(),
+        file_system=LocalFileSystem(working_directory=str(tmp_path / "files")),
+        **kwargs,
     )
 
 
@@ -111,8 +127,72 @@ class TestRunSqlToolResults:
         result = await tool.execute(context, RunSqlToolArgs(sql="SELECT n FROM t"))
         assert result.metadata["truncated"] is True
         assert result.result_for_llm.startswith(
-            "NOTE: the result was cut off at 2 rows"
+            "NOTE: the database result was cut off at 2 rows"
         )
+        assert "Do not compute totals" in result.result_for_llm
+
+    async def test_small_result_is_shown_whole(self, db_path, tmp_path, context):
+        tool = make_tool(db_path, tmp_path)
+        result = await tool.execute(
+            context, RunSqlToolArgs(sql="SELECT id, region FROM orders ORDER BY id")
+        )
+        text = result.result_for_llm
+        assert (
+            text
+            == "3 row(s). The user sees them as a table.\n\nid,region\n1,west\n2,west\n3,east\n"
+        )
+        assert result.metadata["rows_shown_to_llm"] == 3
+        assert "visualize" not in text.lower()
+        assert "NOTE" not in text
+
+    async def test_month_of_daily_totals_fits_by_default(self, tmp_path, context):
+        days = pd.date_range("2026-11-01", periods=30).strftime("%Y-%m-%d")
+        tool = _frame_tool(
+            tmp_path, pd.DataFrame({"day": days, "revenue": [123456.78] * 30})
+        )
+        result = await tool.execute(context, RunSqlToolArgs(sql="SELECT 1"))
+        assert result.metadata["rows_shown_to_llm"] == 30
+        assert "NOTE" not in result.result_for_llm
+
+    async def test_long_result_is_cut_at_a_whole_row(self, tmp_path, context):
+        df = pd.DataFrame(
+            {"id": range(1000), "label": [f"row-{i}" for i in range(1000)]}
+        )
+        tool = _frame_tool(tmp_path, df, max_result_chars=500)
+        result = await tool.execute(context, RunSqlToolArgs(sql="SELECT 1"))
+
+        shown = result.metadata["rows_shown_to_llm"]
+        notes, preview = result.result_for_llm.split("\n\n", 1)
+        assert 0 < shown < 1000
+        assert len(preview) <= 500
+        assert preview.endswith(f"{shown - 1},row-{shown - 1}\n")
+        # One more row would not have fitted.
+        assert len(df.head(shown + 1).to_csv(index=False)) > 500
+        assert f"showing the first {shown} of 1000 rows" in notes
+        assert "The user sees every row as a table." in notes
+        assert "Do not compute totals" in notes
+        # The user still gets everything.
+        assert result.metadata["row_count"] == 1000
+        assert len(result.metadata["results"]) == 1000
+
+    async def test_quoted_values_are_not_split(self, tmp_path, context):
+        df = pd.DataFrame({"note": ["a, b\nc"] * 50})
+        tool = _frame_tool(tmp_path, df, max_result_chars=60)
+        result = await tool.execute(context, RunSqlToolArgs(sql="SELECT 1"))
+        preview = result.result_for_llm.split("\n\n", 1)[1]
+        assert preview.count('"a, b\nc"') == result.metadata["rows_shown_to_llm"]
+
+    async def test_single_oversized_row_is_cut_short(self, tmp_path, context):
+        tool = _frame_tool(
+            tmp_path, pd.DataFrame({"blob": ["x" * 500]}), max_result_chars=50
+        )
+        result = await tool.execute(context, RunSqlToolArgs(sql="SELECT 1"))
+        assert result.metadata["rows_shown_to_llm"] == 1
+        assert result.result_for_llm.endswith(" [cut off]\n")
+
+    def test_max_result_chars_must_be_positive(self, tmp_path):
+        with pytest.raises(ValueError):
+            _frame_tool(tmp_path, pd.DataFrame(), max_result_chars=0)
 
     async def test_sql_error_is_reported(self, db_path, tmp_path, context):
         tool = make_tool(db_path, tmp_path)

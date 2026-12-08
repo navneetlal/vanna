@@ -6,7 +6,7 @@ and user messages before LLM calls.
 """
 
 from abc import ABC
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 if TYPE_CHECKING:
     from ..user.models import User
@@ -92,3 +92,33 @@ class LlmContextEnhancer(ABC):
             Be careful not to add context repeatedly on each iteration.
         """
         return messages
+
+
+def user_message_texts(messages: List["LlmMessage"]) -> Dict[int, str]:
+    """Map index -> text for each non-empty user message with string content.
+
+    Enhancers that append context should match on these original texts, taken
+    before any inner enhancer has appended its own context.
+    """
+    return {
+        i: m.content
+        for i, m in enumerate(messages)
+        if m.role == "user" and isinstance(m.content, str) and m.content
+    }
+
+
+def append_to_user_messages(
+    messages: List["LlmMessage"], blocks: Dict[int, str]
+) -> List["LlmMessage"]:
+    """Return ``messages`` with ``blocks[i]`` appended to user message ``i``.
+
+    The result must be the same for the same history on every call, so that
+    the prompt prefix (and the provider's prompt cache) stays stable.
+    """
+    out = list(messages)
+    for i, block in blocks.items():
+        if 0 <= i < len(out) and isinstance(out[i].content, str):
+            out[i] = out[i].model_copy(
+                update={"content": f"{out[i].content}\n\n{block}"}
+            )
+    return out

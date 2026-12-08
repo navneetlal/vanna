@@ -9,7 +9,14 @@ from typing import Any, AsyncGenerator, Dict, Optional
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
-from ..base import ChatHandler, ChatRequest, ChatResponse
+from ..base import (
+    ChatHandler,
+    ChatRequest,
+    ChatResponse,
+    FeedbackRequest,
+    FeedbackResponse,
+)
+from ...core.feedback import ConversationNotFound
 from ...core.user.request_context import RequestContext
 
 
@@ -147,6 +154,23 @@ def register_chat_routes(
                 pass
             finally:
                 await websocket.close()
+
+    @app.post("/api/starquery/v2/feedback")
+    async def feedback(
+        feedback_request: FeedbackRequest, http_request: Request
+    ) -> FeedbackResponse:
+        """Rate the latest answer in a conversation; "up" saves its query."""
+        feedback_request.request_context = RequestContext(
+            cookies=dict(http_request.cookies),
+            headers=dict(http_request.headers),
+            remote_addr=http_request.client.host if http_request.client else None,
+            query_params=dict(http_request.query_params),
+            metadata=feedback_request.metadata,
+        )
+        try:
+            return await chat_handler.handle_feedback(feedback_request)
+        except ConversationNotFound:
+            raise HTTPException(status_code=404, detail="Conversation not found")
 
     @app.post("/api/starquery/v2/chat_poll")
     async def chat_poll(

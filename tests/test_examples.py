@@ -6,6 +6,10 @@ import pytest
 
 import starquery.examples
 from starquery import Agent
+from starquery.core.enhancer import (
+    DefaultLlmContextEnhancer,
+    PastQueriesContextEnhancer,
+)
 from starquery.core.user import RequestContext
 from starquery.integrations.local.agent_memory import DemoAgentMemory
 from starquery.servers.cli.server_runner import ExampleAgentLoader
@@ -47,6 +51,11 @@ def test_starrocks_agent_builds_from_env(monkeypatch):
     ]
     assert isinstance(agent.agent_memory, DemoAgentMemory)
     assert agent.system_prompt_builder.schema_loader.value_stats is True
+    # The model gets run_sql only: past queries are attached for it, and only
+    # people save queries (through the feedback endpoint).
+    assert sorted(agent.tool_registry._tools) == ["run_sql"]
+    assert isinstance(agent.llm_context_enhancer, PastQueriesContextEnhancer)
+    assert isinstance(agent.llm_context_enhancer.inner, DefaultLlmContextEnhancer)
 
     monkeypatch.setenv("STARROCKS_VALUE_STATS", "0")
     agent = ExampleAgentLoader.load_example_agent("starrocks_agent")
@@ -71,6 +80,7 @@ def test_starrocks_agent_loads_glossary(monkeypatch):
 
     enhancer = agent.llm_context_enhancer
     assert isinstance(enhancer, GlossaryContextEnhancer)
+    assert isinstance(enhancer.inner, PastQueriesContextEnhancer)
     assert enhancer.matcher.embedder is None  # in-process memory has no embedder
     assert "- GMV (also:" in agent.system_prompt_builder.glossary_section
 

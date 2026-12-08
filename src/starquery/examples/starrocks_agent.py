@@ -17,8 +17,11 @@ Configuration comes from the environment:
     STARROCKS_VALUE_STATS    optional, "0" turns off column value statistics
                              in the schema prompt (default on)
 
-Agent memory (saved question → SQL pairs and notes) is kept in StarRocks when
-STARROCKS_MEMORY_DATABASE is set, and in process (lost on restart) otherwise:
+Agent memory (approved question → SQL pairs and notes) is kept in StarRocks
+when STARROCKS_MEMORY_DATABASE is set, and in process (lost on restart)
+otherwise. Only people add queries to it: rating an answer "up" through
+POST /api/starquery/v2/feedback saves the query behind it, and approved queries
+for similar questions are then attached to each new question automatically.
 
     STARROCKS_MEMORY_DATABASE  existing database for the memory table
     STARROCKS_MEMORY_TABLE     optional, default starquery_agent_memory
@@ -33,6 +36,10 @@ Business vocabulary comes from a glossary (see docs/glossary.example.yaml):
     STARQUERY_GLOSSARY             optional, comma-separated glossary files or
                                directories. With StarRocks memory on, terms
                                are also matched by meaning, not just by name.
+
+    STARQUERY_TRACE            optional, "1" prints one JSON line per trace
+                               event (question, context added, SQL run,
+                               feedback) to stderr
 
 Run:
     python -m starquery.examples.starrocks_agent "Top 10 customers by revenue last month"
@@ -52,16 +59,17 @@ from typing import Optional
 
 from starquery import Agent, AgentConfig
 from starquery.capabilities.agent_memory import AgentMemory
-from starquery.core.enhancer import DefaultLlmContextEnhancer, LlmContextEnhancer
+from starquery.core.enhancer import (
+    DefaultLlmContextEnhancer,
+    LlmContextEnhancer,
+    PastQueriesContextEnhancer,
+)
 from starquery.core.registry import ToolRegistry
+from starquery.core.trace import enable_trace_logging
 from starquery.core.user import RequestContext, User, UserResolver
 from starquery.glossary import Glossary, GlossaryContextEnhancer
 from starquery.integrations.local.agent_memory import DemoAgentMemory
 from starquery.tools import RunSqlTool
-from starquery.tools.agent_memory import (
-    SaveQuestionToolArgsTool,
-    SearchSavedCorrectToolUsesTool,
-)
 
 USER_GROUP = "user"
 
@@ -130,16 +138,21 @@ def create_demo_agent() -> Agent:
         max_rows=int(os.getenv("STARROCKS_MAX_ROWS", "10000")),
     )
 
+    if _flag("STARQUERY_TRACE", default=False):
+        enable_trace_logging()
+
+    # Only run_sql. Past queries are attached to each question by the enhancer
+    # below, and saving is left to people (the feedback endpoint), so the
+    # model gets no memory search or save tools.
     tools = ToolRegistry()
     tools.register_local_tool(RunSqlTool(sql_runner=runner), access_groups=[USER_GROUP])
-    tools.register_local_tool(SaveQuestionToolArgsTool(), access_groups=[USER_GROUP])
-    tools.register_local_tool(
-        SearchSavedCorrectToolUsesTool(), access_groups=[USER_GROUP]
-    )
 
     memory = _create_memory()
     glossary = _load_glossary()
-    enhancer: LlmContextEnhancer = DefaultLlmContextEnhancer(memory)
+    # Memory notes (system prompt) -> approved past queries -> glossary entries.
+    enhancer: LlmContextEnhancer = PastQueriesContextEnhancer(
+        memory, inner=DefaultLlmContextEnhancer(memory)
+    )
     if glossary is not None:
         # Reuse the memory's embedder, when there is one, to match terms by meaning.
         enhancer = GlossaryContextEnhancer(
@@ -157,13 +170,19 @@ def create_demo_agent() -> Agent:
                 runner,
                 databases=databases,
                 catalog=catalog,
-                value_stats=os.getenv("STARROCKS_VALUE_STATS", "1").lower()
-                not in ("0", "false", "no", "off"),
+                value_stats=_flag("STARROCKS_VALUE_STATS", default=True),
             ),
             glossary=glossary,
         ),
         config=AgentConfig(stream_responses=True),
     )
+
+
+def _flag(name: str, *, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() not in ("0", "false", "no", "off")
 
 
 def _load_glossary() -> Optional[Glossary]:

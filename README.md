@@ -28,16 +28,26 @@ What changed from upstream is listed under
 2. The [business glossary](#business-glossary), if you have one, maps the words
    people use ("revenue", "active customer") to SQL. A small glossary sits in
    the system prompt; a large one adds the entries matching each question.
-   Notes saved in agent memory that match the question are added too.
-3. Claude writes a query and calls the `run_sql` tool.
+   Queries that users approved for similar questions are attached to the
+   question, and notes in agent memory that match it go into the system prompt
+   (see [Agent memory](#agent-memory-and-feedback)).
+3. Claude writes a query and calls the `run_sql` tool. The SQL rules tell it to
+   compute totals, averages and rankings in StarRocks, never from returned
+   rows.
 4. `run_sql` rejects anything that is not one read-only statement (`SELECT`,
    `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` without `ANALYZE`; no `INTO OUTFILE`).
    It then runs the query with a per-query timeout and a row cap.
-5. The model gets the first 1,000 characters of the result as CSV, plus a note
-   when the row cap cut the result off. The full result is written to a CSV
-   file (see [Files on disk](#files-on-disk)), and API clients receive every
-   row as a table component.
+5. The model reads the result as CSV, up to 20,000 characters (a few hundred
+   rows of a typical aggregate). A longer result is cut at a whole row, and
+   the model is told how many rows it saw out of how many, and to re-query with
+   aggregation rather than work from a partial result. It gets the same warning
+   when the row cap cut the result off. Set the limit with
+   `RunSqlTool(..., max_result_chars=...)`. API clients receive every row as a
+   table component, and the full result is written to a CSV file (see
+   [Files on disk](#files-on-disk)).
 6. Claude reads the result, fixes its query if it errored, and answers.
+7. If the user rates the answer up, its query is saved for similar questions.
+   Every step above can be [traced](#tracing-what-the-model-was-given).
 
 The read-only check is defence in depth. Connect `run_sql` as a StarRocks user
 that only has `SELECT` on the databases you expose.
@@ -104,6 +114,7 @@ database. `starquery --list-examples` lists both. Other options are `--host`,
 | `STARROCKS_MAX_ROWS` | `10000` | Rows returned per query |
 | `STARROCKS_VALUE_STATS` | on | `0` turns off [column value statistics](#column-value-statistics) |
 | `STARQUERY_GLOSSARY` | unset | Comma-separated YAML files or directories for the [business glossary](#business-glossary) |
+| `STARQUERY_TRACE` | off | `1` prints [trace events](#tracing-what-the-model-was-given) as JSON lines to stderr |
 | `STARROCKS_MEMORY_DATABASE` | unset | Turns on [StarRocks memory](#agent-memory-in-starrocks); unset keeps memory in process |
 | `STARROCKS_MEMORY_TABLE` | `starquery_agent_memory` | |
 | `STARROCKS_MEMORY_USER`, `STARROCKS_MEMORY_PASSWORD` | the `STARROCKS_USER` values | User that may write the memory table |
@@ -118,6 +129,10 @@ before exposing the server beyond localhost; see
 
 ```python
 from starquery import Agent, AgentConfig
+from starquery.core.enhancer import (
+    DefaultLlmContextEnhancer,
+    PastQueriesContextEnhancer,
+)
 from starquery.core.registry import ToolRegistry
 from starquery.integrations.anthropic import AnthropicLlmService
 from starquery.integrations.local import LocalFileSystem
@@ -129,10 +144,6 @@ from starquery.integrations.starrocks import (
 )
 from starquery.servers.fastapi import StarQueryFastAPIServer
 from starquery.tools import RunSqlTool
-from starquery.tools.agent_memory import (
-    SaveQuestionToolArgsTool,
-    SearchSavedCorrectToolUsesTool,
-)
 
 runner = StarRocksRunner(
     host="starrocks-fe.example.internal",
@@ -148,15 +159,18 @@ tools.register_local_tool(
     RunSqlTool(sql_runner=runner, file_system=LocalFileSystem("/tmp/starquery")),
     access_groups=["analyst"],
 )
-# Let the model reuse and save question -> SQL pairs that worked.
-tools.register_local_tool(SearchSavedCorrectToolUsesTool(), access_groups=["analyst"])
-tools.register_local_tool(SaveQuestionToolArgsTool(), access_groups=["analyst"])
+
+memory = DemoAgentMemory()                        # or StarRocksAgentMemory, below
 
 agent = Agent(
     llm_service=AnthropicLlmService(),            # claude-opus-5-5 by default
     tool_registry=tools,
     user_resolver=MyJwtUserResolver(),            # your auth; see "Users and access"
-    agent_memory=DemoAgentMemory(),               # or StarRocksAgentMemory, below
+    agent_memory=memory,
+    # Attach approved queries for similar questions, and matching memory notes.
+    llm_context_enhancer=PastQueriesContextEnhancer(
+        memory, inner=DefaultLlmContextEnhancer(memory)
+    ),
     system_prompt_builder=StarRocksSystemPromptBuilder(
         schema_loader=StarRocksSchemaLoader(runner, databases=["analytics"]),
         extra_instructions="Revenue means SUM(net_amount) in analytics.orders.",
@@ -257,7 +271,10 @@ How the model sees it:
   assumption.
 
 ```python
-from starquery.core.enhancer import DefaultLlmContextEnhancer
+from starquery.core.enhancer import (
+    DefaultLlmContextEnhancer,
+    PastQueriesContextEnhancer,
+)
 from starquery.glossary import Glossary, GlossaryContextEnhancer
 
 glossary = Glossary.load(["glossary/"])        # files or directories of *.yaml
@@ -269,11 +286,17 @@ agent = Agent(
     ),
     llm_context_enhancer=GlossaryContextEnhancer(
         glossary,
-        inner=DefaultLlmContextEnhancer(memory),   # keeps memory notes working
+        # Keeps approved past queries and memory notes working.
+        inner=PastQueriesContextEnhancer(
+            memory, inner=DefaultLlmContextEnhancer(memory)
+        ),
         embedder=memory.embedder,                  # optional; lexical match without it
     ),
 )
 ```
+
+Glossary entries are matched against the user's own words, never against
+context another enhancer attached.
 
 The example agent does this when `STARQUERY_GLOSSARY` names one or more
 comma-separated files or directories.
@@ -292,17 +315,49 @@ and runs `EXPLAIN` on every term's SQL and every example, using the
 `STARROCKS_*` settings. It exits 1 on any problem, so it can gate CI.
 
 The glossary is for definitions the team agrees on and reviews. Agent memory,
-below, is for what the model learns at run time.
+below, is for answers users have confirmed at run time.
+
+### Agent memory and feedback
+
+Memory holds question → SQL pairs that users approved, and free-text notes.
+The model does not decide what goes in, and does not have to remember to look:
+
+- **Only people save queries.** Rating an answer up saves the query behind
+  it:
+
+  ```bash
+  curl -X POST localhost:8000/api/starquery/v2/feedback \
+    -H 'content-type: application/json' \
+    -d '{"conversation_id": "conv_1a2b3c4d", "rating": "up", "comment": "matches finance"}'
+  ```
+
+  The saved query is the last successful `SELECT`/`WITH` that `run_sql` ran
+  for the conversation's latest question. A `down` rating saves nothing, and
+  both are written to the trace. To let only some users approve, start the
+  server with `config={"feedback": {"approver_groups": ["data-team"]}}`;
+  other users' ratings are still recorded. The response says whether the
+  query was saved and why.
+- **Approved queries are attached automatically.**
+  `PastQueriesContextEnhancer` looks up approved queries for questions similar
+  to each new one (up to 3, question similarity ≥ 0.6) and appends them to the
+  question, with an instruction to adapt rather than copy them. Each
+  question's lookup is cached, so its context never changes between calls and
+  the prompt cache holds.
+- **Notes** that match a question go into the system prompt through
+  `DefaultLlmContextEnhancer`.
+
+The example agent gives the model only `run_sql`. The upstream
+`search_saved_correct_tool_uses` and `save_question_tool_args` tools still
+exist, but registering the save tool lets the model mark its own queries as
+correct, and registering the search tool makes the default prompt require a
+search call before every query.
 
 ### Agent memory in StarRocks
 
-Memory holds question → SQL pairs that worked, which the model searches and
-saves through the `search_saved_correct_tool_uses` and
-`save_question_tool_args` tools. It also holds free-text notes, such as metric
-definitions, which are added to the system prompt when they match the question.
-`StarRocksAgentMemory` keeps both in a Primary Key table with an `ARRAY<FLOAT>`
-embedding column and ranks rows with `cosine_similarity`. That is an exact scan,
-with no vector index or experimental FE setting needed.
+`StarRocksAgentMemory` keeps approved queries and notes in a Primary Key table
+with an `ARRAY<FLOAT>` embedding column and ranks rows with
+`cosine_similarity`. That is an exact scan, with no vector index or
+experimental FE setting needed.
 
 ```python
 from starquery.integrations.openai import OpenAIEmbedder
@@ -325,8 +380,8 @@ memory = StarRocksAgentMemory(
 - Each row records the embedding model that produced it, so changing
   `EMBEDDING_MODEL` never compares vectors from different models. Rows from the
   old model simply stop matching.
-- Every question costs one embedding call and one small StarRocks query, to find
-  matching notes.
+- Every question costs one embedding call per lookup and two small StarRocks
+  queries, to find matching notes and approved queries.
 - Notes match at cosine similarity 0.35 or more, not the interface's usual 0.7:
   OpenAI embeddings of a question and a relevant note typically score 0.3–0.6.
   Tune it with `DefaultLlmContextEnhancer(memory, similarity_threshold=...)`.
@@ -355,9 +410,11 @@ or the default `claude-opus-5-5`.
 | POST | `/api/starquery/v2/chat_sse` | Server-sent events: one `data: <chunk>` per UI component, then `data: [DONE]` |
 | WS | `/api/starquery/v2/chat_websocket` | The same chunks over a WebSocket |
 | POST | `/api/starquery/v2/chat_poll` | `{"chunks": [...], "conversation_id", "request_id", "total_chunks"}` |
+| POST | `/api/starquery/v2/feedback` | Rates the latest answer: `{"rating", "saved", "question", "sql", "reason"}`; 404 for an unknown conversation. See [Agent memory and feedback](#agent-memory-and-feedback). |
 | GET | `/health` | Liveness |
 
-Request body: `{"message": "...", "conversation_id": "optional", "metadata": {}}`.
+Chat request body: `{"message": "...", "conversation_id": "optional", "request_id": "optional", "metadata": {}}`.
+A `request_id` you send is used in the [trace](#tracing-what-the-model-was-given).
 Each chunk has `rich` (full component data), `simple` (a plain-text rendering,
 when there is one), `conversation_id`, `request_id` and `timestamp`.
 
@@ -374,6 +431,30 @@ Conversation history lives in process memory by default, so it is lost on
 restart and not shared between replicas. Pass
 `conversation_store=FileSystemConversationStore("conversations")` (from
 `starquery.integrations.local`) or your own `ConversationStore` to keep it.
+
+### Tracing what the model was given
+
+Each question writes JSON lines to the `starquery.trace` logger, all tagged
+with `conversation_id`, `request_id` and `user_id`:
+
+| Event | Fields |
+|---|---|
+| `question` | `question` |
+| `glossary` | `mode` (`system_prompt` or `per_question`), matched `terms` and `examples` |
+| `past_queries` | approved queries attached: `id`, `score`, `question` |
+| `memory_notes` | notes added: `id`, `score`, `content` (first 200 characters) |
+| `sql` | `sql`, `success`, `error`, `row_count`, `rows_shown`, `row_cap_hit`, `duration_ms` |
+| `feedback` | `rating`, `saved`, `question`, `sql`, `comment`, `reason` |
+
+```json
+{"ts": "2026-12-08T10:15:02.114+00:00", "event": "past_queries", "conversation_id": "conv_1a2b3c4d", "request_id": "5f0c...", "user_id": "ana", "queries": [{"id": "9b1e...", "score": 0.83, "question": "revenue by day last month"}]}
+```
+
+The logger is silent until enabled: set `STARQUERY_TRACE=1` for the example
+agent, call `starquery.core.trace.enable_trace_logging()`, or attach your own
+handler to `logging.getLogger("starquery.trace")` at INFO. The trace holds
+questions and SQL text but never result rows. Questions can still contain
+personal data, so keep the logs where your query logs live.
 
 ### Files on disk
 
@@ -398,7 +479,9 @@ If you are porting code written against upstream:
   writes.
 - **`run_sql` results** now include CTE (`WITH`) and `SHOW` output, keep column
   names on empty results, report affected rows correctly, and say when the row
-  cap truncated them.
+  cap truncated them. The model reads up to 20,000 characters of a result
+  (was 1,000), cut at a whole row, and is no longer pointed at a
+  `visualize_data` tool.
 - **`AnthropicLlmService`** defaults to `claude-opus-5-5`, no longer sends
   `temperature`, and takes new `effort`, `max_tokens`, `refusal_fallback` and
   `prompt_caching` arguments; see [Claude settings](#claude-settings).
@@ -407,6 +490,12 @@ If you are porting code written against upstream:
   (`starquery.glossary`) and [column value statistics](#column-value-statistics).
 - **`DefaultLlmContextEnhancer`** takes `limit=` and `similarity_threshold=`
   for the memory notes it adds to the prompt.
+- **Memory is human-approved.** Queries are saved through the feedback
+  endpoint rather than by the model, and `PastQueriesContextEnhancer` attaches
+  them to similar questions. See
+  [Agent memory and feedback](#agent-memory-and-feedback).
+- **Tracing:** the `starquery.trace` logger records the context and SQL for
+  each question. `Agent.send_message` takes an optional `request_id`.
 - **Examples:** only `mock_quickstart` and `starrocks_agent` remain.
 - **The SQLite and MySQL runners** no longer block the event loop.
 
