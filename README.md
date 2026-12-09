@@ -506,4 +506,6 @@ live StarRocks and Claude tests.
 
 ## License
 
-MIT. Copyright Vanna.AI for the upstream code; see [LICENSE](LICENSE).
+MIT. Copyright (c) 2026 Navneet Lal Gupta. StarQuery is derived from Vanna,
+copyright (c) 2024 Vanna.AI, whose notice the MIT license requires us to keep;
+see [LICENSE](LICENSE).
