@@ -1,6 +1,7 @@
 """Shared-token auth, conversation ownership, and the starquery-serve entry point."""
 
 import sqlite3
+import uuid
 from typing import Any, List
 
 import pytest
@@ -264,6 +265,28 @@ def test_conversation_ids_must_be_plain_names(client):
         ("/api/starquery/v2/feedback", {"conversation_id": "a/b", "rating": "up"}),
     ]:
         assert client.post(path, json=body, headers=_auth()).status_code == 422
+
+
+def test_new_conversation_gets_a_full_uuid_that_continues_it(client):
+    first = client.post(
+        "/api/starquery/v2/chat_poll", json={"message": "total?"}, headers=_auth()
+    ).json()
+    conversation_id = first["conversation_id"]
+    assert str(uuid.UUID(conversation_id)) == conversation_id
+    assert {c["conversation_id"] for c in first["chunks"]} == {conversation_id}
+
+    again = client.post(
+        "/api/starquery/v2/chat_poll",
+        json={"message": "and again?", "conversation_id": conversation_id},
+        headers=_auth(),
+    ).json()
+    assert again["conversation_id"] == conversation_id
+    rated = client.post(
+        "/api/starquery/v2/feedback",
+        json={"conversation_id": conversation_id, "rating": "down"},
+        headers=_auth(),
+    )
+    assert rated.json()["question"] == "and again?"
 
 
 # -------------------------------------------------------------- entry point

@@ -329,7 +329,7 @@ The model does not decide what goes in, and does not have to remember to look:
   ```bash
   curl -X POST localhost:8000/api/starquery/v2/feedback \
     -H 'content-type: application/json' \
-    -d '{"conversation_id": "conv_1a2b3c4d", "rating": "up", "comment": "matches finance"}'
+    -d '{"conversation_id": "3f8a6c1e-2b4d-4e7f-9a10-5c2d8e6b7f41", "rating": "up", "comment": "matches finance"}'
   ```
 
   The saved query is the last successful `SELECT`/`WITH` that `run_sql` ran
@@ -487,7 +487,9 @@ restart and not shared between replicas. Pass
 `conversation_store=FileSystemConversationStore("conversations")` (from
 `starquery.integrations.local`) or your own `ConversationStore` to keep it.
 
-Conversations belong to the user who started them. Another user who sends the
+When a chat request has no `conversation_id`, the server starts a new
+conversation with a random UUID and returns it on every chunk; send it back
+to continue. Conversations belong to the user who started them. Another user who sends the
 same `conversation_id` cannot read or rate it, and their message fails
 without changing it. Ids are 1–128 letters, digits, `_` or `-`; the HTTP API
 answers 422 for anything else.
@@ -507,7 +509,7 @@ with `conversation_id`, `request_id` and `user_id`:
 | `feedback` | `rating`, `saved`, `question`, `sql`, `comment`, `reason` |
 
 ```json
-{"ts": "2026-12-08T10:15:02.114+00:00", "event": "past_queries", "conversation_id": "conv_1a2b3c4d", "request_id": "5f0c...", "user_id": "ana", "queries": [{"id": "9b1e...", "score": 0.83, "question": "revenue by day last month"}]}
+{"ts": "2026-12-08T10:15:02.114+00:00", "event": "past_queries", "conversation_id": "3f8a6c1e-2b4d-4e7f-9a10-5c2d8e6b7f41", "request_id": "5f0c...", "user_id": "ana", "queries": [{"id": "9b1e...", "score": 0.83, "question": "revenue by day last month"}]}
 ```
 
 The logger is silent until enabled: set `STARQUERY_TRACE=1` for the example

@@ -106,5 +106,10 @@ class ChatHandler:
         return ChatResponse.from_chunks(chunks)
 
     def _generate_conversation_id(self) -> str:
-        """Generate new conversation ID."""
-        return f"conv_{uuid.uuid4().hex[:8]}"
+        """Generate a new conversation ID: a full random UUID.
+
+        A short id would clash once there are many conversations, and a clash
+        either mixes a user's conversations or, across users, fails the
+        request.
+        """
+        return str(uuid.uuid4())
