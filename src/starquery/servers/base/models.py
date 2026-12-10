@@ -12,12 +12,19 @@ from ...components import UiComponent, RichComponent
 from ...core.component_manager import ComponentUpdate
 from ...core.user.request_context import RequestContext
 
+# Ids name files in FileSystemConversationStore; generated ids always match.
+CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
+
 
 class ChatRequest(BaseModel):
     """Request model for chat endpoints."""
 
     message: str = Field(description="User message")
-    conversation_id: Optional[str] = Field(default=None, description="Conversation ID")
+    conversation_id: Optional[str] = Field(
+        default=None,
+        description="Conversation ID; omit to start a new conversation",
+        pattern=CONVERSATION_ID_PATTERN,
+    )
     request_id: Optional[str] = Field(
         default=None, description="Request ID for tracing"
     )
@@ -34,7 +41,8 @@ class FeedbackRequest(BaseModel):
     """A user's rating of the latest answer in a conversation."""
 
     conversation_id: str = Field(
-        description="Conversation whose latest answer is rated"
+        description="Conversation whose latest answer is rated",
+        pattern=CONVERSATION_ID_PATTERN,
     )
     rating: Literal["up", "down"] = Field(description="up saves the answer's query")
     comment: Optional[str] = Field(default=None, description="Optional note")

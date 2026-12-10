@@ -45,9 +45,10 @@ Run:
     python -m starquery.examples.starrocks_agent "Top 10 customers by revenue last month"
     python -m starquery.servers --example starrocks_agent
 
-The user resolver below treats every caller as the same user. Replace it with
-one that validates your own auth (JWT, session cookie) before exposing the
-server beyond localhost.
+The user resolver below treats every caller as the same user, so this server
+is for localhost only. To serve other people, run ``starquery-serve``
+(starquery.serve), which requires a shared token and takes the user from a
+header.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ from starquery.core.enhancer import (
     PastQueriesContextEnhancer,
 )
 from starquery.core.registry import ToolRegistry
+from starquery.core.storage import ConversationStore
 from starquery.core.trace import enable_trace_logging
 from starquery.core.user import RequestContext, User, UserResolver
 from starquery.glossary import Glossary, GlossaryContextEnhancer
@@ -115,7 +117,17 @@ def _create_memory() -> AgentMemory:
     )
 
 
-def create_demo_agent() -> Agent:
+def create_demo_agent(
+    *,
+    user_resolver: Optional[UserResolver] = None,
+    conversation_store: Optional[ConversationStore] = None,
+) -> Agent:
+    """Build the StarRocks agent from the environment.
+
+    Args:
+        user_resolver: Who is asking; defaults to one fixed local user.
+        conversation_store: Where history lives; defaults to process memory.
+    """
     from starquery.integrations.anthropic import AnthropicLlmService
     from starquery.integrations.starrocks import (
         StarRocksRunner,
@@ -162,7 +174,8 @@ def create_demo_agent() -> Agent:
     return Agent(
         llm_service=AnthropicLlmService(),
         tool_registry=tools,
-        user_resolver=SingleUserResolver(),
+        user_resolver=user_resolver or SingleUserResolver(),
+        conversation_store=conversation_store,
         agent_memory=memory,
         llm_context_enhancer=enhancer,
         system_prompt_builder=StarRocksSystemPromptBuilder(

@@ -39,7 +39,15 @@ class MemoryConversationStore(ConversationStore):
         return None
 
     async def update_conversation(self, conversation: Conversation) -> None:
-        """Update conversation with new messages."""
+        """Update conversation with new messages.
+
+        Raises:
+            PermissionError: the id already belongs to another user. Ids come
+                from clients, so a reused id must not replace their history.
+        """
+        existing = self._conversations.get(conversation.id)
+        if existing is not None and existing.user.id != conversation.user.id:
+            raise PermissionError("conversation belongs to another user")
         self._conversations[conversation.id] = conversation
 
     async def delete_conversation(self, conversation_id: str, user: User) -> bool:

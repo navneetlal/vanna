@@ -86,7 +86,8 @@ Ask one question from the terminal:
 python -m starquery.examples.starrocks_agent "Top 10 customers by revenue last month"
 ```
 
-Or serve it on `127.0.0.1:8000`:
+Or serve it on `127.0.0.1:8000` for yourself (to serve other people, see
+[Serving it to other people](#serving-it-to-other-people)):
 
 ```bash
 starquery --example starrocks_agent
@@ -391,7 +392,10 @@ memory = StarRocksAgentMemory(
 `user_resolver` turns each HTTP request into a `User`. Subclass
 `starquery.core.user.UserResolver` and validate your own token or session in
 `resolve_user`; the request's headers, cookies and query parameters are on its
-`RequestContext`. A tool registered with `access_groups` is only offered to
+`RequestContext`. Raise `starquery.core.user.AuthenticationError` to refuse a
+request; the HTTP API turns it into a 401. `SharedTokenUserResolver` is the
+built-in one: one shared token, with the user named in a header (see
+[Serving it to other people](#serving-it-to-other-people)). A tool registered with `access_groups` is only offered to
 users whose `group_memberships` include one of those groups; a tool registered
 with an empty list is offered to everyone.
 
@@ -425,12 +429,68 @@ you pass `host`/`port`; the `starquery` CLI binds `127.0.0.1`.
 
 ## Running it
 
+### Serving it to other people
+
+`starquery --example starrocks_agent` treats every caller as the same user, so
+keep it on localhost. `starquery-serve` runs the same agent behind one shared
+token. The caller names the user on each request, so there is one secret to
+manage, not one per user:
+
+```bash
+export STARQUERY_API_TOKEN=$(openssl rand -hex 32)
+export STARQUERY_CONVERSATIONS_DIR=/var/lib/starquery/conversations
+starquery-serve --port 8000
+```
+
+```bash
+curl -s localhost:8000/api/starquery/v2/chat_poll \
+  -H "Authorization: Bearer $STARQUERY_API_TOKEN" \
+  -H "X-StarQuery-User: ana" \
+  -H 'content-type: application/json' \
+  -d '{"message": "Top 10 customers by revenue last month"}'
+```
+
+| Setting | Meaning |
+|---|---|
+| `STARQUERY_API_TOKEN` | Required, at least 32 characters |
+| `STARQUERY_CONVERSATIONS_DIR` | Keeps conversations on disk there; default is process memory |
+| `STARQUERY_APPROVER_GROUPS` | Comma-separated: only these groups' up-ratings save queries; default is everyone's |
+| `STARQUERY_ALLOWED_GROUPS` | Comma-separated: the only groups a caller may name in `X-StarQuery-Groups` |
+| `STARQUERY_CORS_ORIGINS` | Comma-separated browser origins to allow |
+
+Plus the agent's own settings from [Example agent settings](#example-agent-settings).
+`--config` takes the same JSON as `starquery --config`; the settings above
+override it. `X-StarQuery-User` is 1–128 letters, digits and `. _ @ + -`.
+`X-StarQuery-Groups` adds groups on top of `user`, which every caller gets.
+Without the token, or with a bad one, every endpoint answers 401 (a WebSocket
+gets an error message and is closed).
+
+Anyone holding the token can act as any user, and name any group unless
+`STARQUERY_ALLOWED_GROUPS` is set. So call StarQuery from your own backend,
+after it has signed the user in, and never put the token in a browser. If only
+some people may approve queries, set both `STARQUERY_APPROVER_GROUPS` and
+`STARQUERY_ALLOWED_GROUPS`, and have your backend send the approver group only
+for those people.
+
+`starquery.serve:create_app` is an app factory for running uvicorn yourself:
+`uvicorn starquery.serve:create_app --factory --host 0.0.0.0 --port 8000`.
+Conversations and the default in-process agent memory are per process, so run
+one worker unless conversations are on shared disk and memory is in StarRocks.
+
+The same resolver is available for your own agent as
+`starquery.core.user.SharedTokenUserResolver`.
+
 ### Conversations
 
 Conversation history lives in process memory by default, so it is lost on
 restart and not shared between replicas. Pass
 `conversation_store=FileSystemConversationStore("conversations")` (from
 `starquery.integrations.local`) or your own `ConversationStore` to keep it.
+
+Conversations belong to the user who started them. Another user who sends the
+same `conversation_id` cannot read or rate it, and their message fails
+without changing it. Ids are 1–128 letters, digits, `_` or `-`; the HTTP API
+answers 422 for anything else.
 
 ### Tracing what the model was given
 
@@ -498,6 +558,11 @@ If you are porting code written against upstream:
   each question. `Agent.send_message` takes an optional `request_id`.
 - **Examples:** only `mock_quickstart` and `starrocks_agent` remain.
 - **The SQLite and MySQL runners** no longer block the event loop.
+- **Added:** `starquery-serve` and `SharedTokenUserResolver`; see
+  [Serving it to other people](#serving-it-to-other-people).
+- **Conversation ids are checked.** Both bundled conversation stores refuse
+  an id that belongs to another user. The file store also refuses ids that
+  are not plain names, so an id can no longer point outside its directory.
 
 ## Development
 

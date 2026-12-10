@@ -43,6 +43,7 @@ jobs:
           src/starquery/integrations/starrocks src/starquery/integrations/mysql
           src/starquery/integrations/sqlite
           src/starquery/integrations/openai/embeddings.py src/starquery/examples
+          src/starquery/integrations/local src/starquery/serve.py
 
   test:
     runs-on: ubuntu-latest

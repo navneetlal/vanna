@@ -32,6 +32,7 @@ dependencies = [
 
 [project.scripts]
 starquery = "starquery.servers.cli.server_runner:main"
+starquery-serve = "starquery.serve:main"
 
 [project.urls]
 "Homepage" = "https://github.com/navneetlal/vanna"

@@ -66,6 +66,8 @@ STARROCKS_HOST=127.0.0.1 STARROCKS_USER=root pytest -m starrocks
 | `src/starquery/integrations/openai/embeddings.py` | Embeddings for agent memory (OpenAI or the Bifrost gateway) |
 | `src/starquery/integrations/anthropic/llm.py` | Claude Messages API client |
 | `src/starquery/servers/fastapi/` | HTTP API |
+| `src/starquery/core/user/token.py` | Shared-token auth: one secret, user named in a header |
+| `src/starquery/serve.py` | `starquery-serve`: the StarRocks agent with shared-token auth |
 | `src/starquery/examples/` | Runnable agents, also served by `starquery --example NAME` |
 
 Every example module must build its agent without network access;

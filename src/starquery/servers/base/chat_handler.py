@@ -7,6 +7,7 @@ from typing import AsyncGenerator, Iterable, List, Optional
 
 from ...core import Agent
 from ...core.feedback import record_feedback
+from ...core.user import RequestContext, User
 from .models import (
     ChatRequest,
     ChatResponse,
@@ -37,13 +38,25 @@ class ChatHandler:
             list(approver_groups) if approver_groups is not None else None
         )
 
+    async def authenticate(self, request_context: RequestContext) -> User:
+        """Resolve the caller before any work starts.
+
+        Streaming endpoints call this first so a bad token becomes a 401
+        instead of an error event inside a 200 stream.
+
+        Raises:
+            starquery.core.user.AuthenticationError: the caller is not known.
+        """
+        return await self.agent.user_resolver.resolve_user(request_context)
+
     async def handle_feedback(self, request: FeedbackRequest) -> FeedbackResponse:
         """Rate the latest answer in a conversation.
 
         Raises:
             starquery.core.feedback.ConversationNotFound: unknown conversation.
+            starquery.core.user.AuthenticationError: the caller is not known.
         """
-        user = await self.agent.user_resolver.resolve_user(request.request_context)
+        user = await self.authenticate(request.request_context)
         outcome = await record_feedback(
             self.agent,
             user,

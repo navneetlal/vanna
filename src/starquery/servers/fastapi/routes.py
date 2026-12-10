@@ -7,7 +7,7 @@ import traceback
 from typing import Any, AsyncGenerator, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..base import (
     ChatHandler,
@@ -17,6 +17,7 @@ from ..base import (
     FeedbackResponse,
 )
 from ...core.feedback import ConversationNotFound
+from ...core.user import AuthenticationError
 from ...core.user.request_context import RequestContext
 
 
@@ -32,6 +33,16 @@ def register_chat_routes(
     """
     config = config or {}
 
+    @app.exception_handler(AuthenticationError)
+    async def unauthenticated(
+        request: Request, exc: AuthenticationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": str(exc)},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     @app.post("/api/starquery/v2/chat_sse")
     async def chat_sse(
         chat_request: ChatRequest, http_request: Request
@@ -45,6 +56,8 @@ def register_chat_routes(
             query_params=dict(http_request.query_params),
             metadata=chat_request.metadata,
         )
+
+        await chat_handler.authenticate(chat_request.request_context)
 
         async def generate() -> AsyncGenerator[str, None]:
             """Generate SSE stream."""
@@ -106,6 +119,15 @@ def register_chat_routes(
                         }
                     )
                     continue
+
+                try:
+                    await chat_handler.authenticate(chat_request.request_context)
+                except AuthenticationError as e:
+                    await websocket.send_json(
+                        {"type": "error", "data": {"message": str(e), "status": 401}}
+                    )
+                    await websocket.close(code=1008)
+                    return
 
                 # Stream response
                 try:
@@ -185,6 +207,7 @@ def register_chat_routes(
             query_params=dict(http_request.query_params),
             metadata=chat_request.metadata,
         )
+        await chat_handler.authenticate(chat_request.request_context)
 
         try:
             result = await chat_handler.handle_poll(chat_request)

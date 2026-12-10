@@ -7,6 +7,7 @@ interface that persists conversations to disk as a directory structure.
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 from datetime import datetime
@@ -14,6 +15,8 @@ import time
 
 from starquery.core.storage import ConversationStore, Conversation, Message
 from starquery.core.user import User
+
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 class FileSystemConversationStore(ConversationStore):
@@ -36,8 +39,31 @@ class FileSystemConversationStore(ConversationStore):
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
     def _get_conversation_dir(self, conversation_id: str) -> Path:
-        """Get the directory path for a conversation."""
+        """Get the directory path for a conversation.
+
+        Raises:
+            ValueError: the id could name a path outside ``base_dir``. Ids
+                come from clients.
+        """
+        if not _CONVERSATION_ID.fullmatch(conversation_id):
+            raise ValueError(
+                "conversation_id must be 1-128 letters, digits, '_' or '-'"
+            )
         return self.base_dir / conversation_id
+
+    def _owner_id(self, conversation_id: str) -> Optional[str]:
+        """The stored owner's user id, or None for a new conversation."""
+        metadata_path = self._get_metadata_path(conversation_id)
+        if not metadata_path.exists():
+            return None
+        with open(metadata_path, "r") as f:
+            owner = json.load(f)["user"]["id"]
+        return str(owner)
+
+    def _check_owner(self, conversation_id: str, user: User) -> None:
+        owner = self._owner_id(conversation_id)
+        if owner is not None and owner != user.id:
+            raise PermissionError("conversation belongs to another user")
 
     def _get_metadata_path(self, conversation_id: str) -> Path:
         """Get the metadata file path for a conversation."""
@@ -105,6 +131,7 @@ class FileSystemConversationStore(ConversationStore):
         self, conversation_id: str, user: User, initial_message: str
     ) -> Conversation:
         """Create a new conversation with the specified ID."""
+        self._check_owner(conversation_id, user)
         conversation = Conversation(
             id=conversation_id,
             user=user,
@@ -155,7 +182,13 @@ class FileSystemConversationStore(ConversationStore):
             return None
 
     async def update_conversation(self, conversation: Conversation) -> None:
-        """Update conversation with new messages."""
+        """Update conversation with new messages.
+
+        Raises:
+            PermissionError: the id already belongs to another user. Without
+                this check their stored messages would be appended to.
+        """
+        self._check_owner(conversation.id, conversation.user)
         # Update the updated_at timestamp
         conversation.updated_at = datetime.now()
 
